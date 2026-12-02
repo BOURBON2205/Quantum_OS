@@ -211,10 +211,11 @@ const char *uid_name(int uid);
 int user_switch(const char *name, const char *password);
 
 /* ---------- demos and shell ---------- */
-void demo_threads(void);
-void demo_race(void);
-void demo_deadlock(int fix);
-void demo_memtest(void);
+int  demo_threads(void);
+int  demo_race(void);
+int  demo_deadlock(int fix);
+int  demo_memtest(void);
+void demo_all(void);
 
 void shell_run(void);
 void banner(void);

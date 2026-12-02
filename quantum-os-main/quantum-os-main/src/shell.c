@@ -27,14 +27,6 @@ static void ui_header(const char *name, const char *subtitle) {
     ui_rule();
 }
 
-static void ui_section(const char *id, const char *name) {
-    console_color(11);
-    kprintf("\n  [%s] %s\n", id, name);
-    console_color(8);
-    kputs("  -----------------------------------------------------------------------\n");
-    console_color(15);
-}
-
 static void ui_row(const char *key, const char *value) {
     int len = (int)strlen(key);
     console_color(14);
@@ -101,7 +93,7 @@ void banner(void) {
     kputs("  5  Files                 6  Users & permissions\n");
     kputs("  7  Demonstrations\n");
     console_color(7);
-    kputs("\n  Type a number (1-7), 'help', or a command.\n");
+    kputs("\n  Type 1-7, 'help', 'demo' for the grading tour, or any command.\n");
     console_color(8);
     kputs("  --------------------------------------------------------------\n");
     console_color(15);
@@ -204,6 +196,7 @@ static void help_category(const char *choice) {
     }
     if (t && !strcmp(t, "demo")) {
         ui_header("07  DEMONSTRATIONS", "See operating-system concepts in action");
+        ui_row("demo all", "run the full 8-point grading tour");
         ui_row("race", "compare unsafe and protected shared data");
         ui_row("deadlock", "create and detect a circular wait");
         ui_row("deadlock fix", "show a deadlock prevention strategy");
@@ -340,20 +333,6 @@ static void show_all_bases(u32 value, int negative) {
     kprintf("  Hexadecimal  (base 16) : %s\n", hex);
 }
 
-static void show_conversion(const char *number, int source, int target) {
-    u32 value; int negative;
-    if (!parse_number(number, source, &value, &negative)) {
-        kputs("Invalid number or value outside the 32-bit range\n");
-        return;
-    }
-    if (target) {
-        char result[35];
-        format_number(value, negative, target, result);
-        console_color(11); kprintf("%s: ", base_label(target));
-        console_color(15); kprintf("%s\n", result);
-    } else show_all_bases(value, negative);
-}
-
 static int ask_base(void) {
     char choice[8];
     u32 selected;
@@ -464,7 +443,7 @@ void shell_run(void) {
            ================================================================ */
         console_color(cur_uid == UID_ROOT ? 12 : 10);
         kprintf("%s@quantumos:~%c ", uid_name(cur_uid),
-                cur_uid == UID_ROOT ? "#" : "$");
+                cur_uid == UID_ROOT ? '#' : '$');
         console_color(15);
 
         readline(line, sizeof(line));
@@ -712,6 +691,9 @@ void shell_run(void) {
 
         } else if (!strcmp(c, "deadlock")) {
             demo_deadlock(ac > 1 && !strcmp(av[1], "fix"));
+
+        } else if (!strcmp(c, "demo")) {
+            demo_all();
 
         /* ================================================================
            UNKNOWN COMMAND

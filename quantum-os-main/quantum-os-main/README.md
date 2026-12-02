@@ -71,6 +71,7 @@ The numbered help sections are:
 
 \`\`\`text
 help
+demo all        # runs all eight minimum requirements in order
 threads
 sched
 ps
