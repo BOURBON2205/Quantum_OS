@@ -21,7 +21,7 @@ static void worker_b(void *a) {
     sem_post(&done);
 }
 
-void demo_threads(void) {
+int demo_threads(void) {
     int old = trace_on; trace_on = 1;
     sem_init(&done, 0);
     kprintf("  [DEMO] creating 2 kernel threads with different workloads...\n");
@@ -31,6 +31,7 @@ void demo_threads(void) {
     trace_on = old;
     kprintf("  [ OK ] thread lifecycle demo complete.\n");
     threads_dump();
+    return 1;
 }
 
 /* ---------- 2. Race condition versus mutex ---------- */
@@ -51,22 +52,25 @@ static void race_worker(void *a) {
     sem_post(&done);
 }
 
-static void race_once(int lock) {
+static int race_once(int lock) {
     use_lock = lock; shared = 0;
     mutex_init(&cmu, "counter-lock"); sem_init(&done, 0);
     u32 c0 = ctx_switches;
     thread_create("race-1", race_worker, 0);
     thread_create("race-2", race_worker, 0);
     sem_wait(&done); sem_wait(&done);
+    int consistent = (shared == 2 * RACE_N);
     kprintf("  [%s] result=%d expected=%d switches=%u -> %s\n",
             lock ? "LOCK" : "RACE", shared, 2 * RACE_N, ctx_switches - c0,
-            shared == 2 * RACE_N ? "CONSISTENT" : "RACE CONDITION");
+            consistent ? "CONSISTENT" : "RACE CONDITION");
+    return consistent;
 }
 
-void demo_race(void) {
+int demo_race(void) {
     kprintf("  [DEMO] two threads increment a shared counter %d times each.\n", RACE_N);
-    race_once(0);
-    race_once(1);
+    int unsafe = race_once(0);
+    int safe = race_once(1);
+    return (!unsafe && safe);                /* Race must be visible, then fixed by the mutex. */
 }
 
 /* ---------- 3. Deadlock ---------- */
@@ -93,7 +97,7 @@ static void dl_2(void *a) {
     sem_post(&done);
 }
 
-void demo_deadlock(int fix) {
+int demo_deadlock(int fix) {
     for (int i = 2; i < MAX_THREADS; i++) {              /* Remove blocked threads left by a previous deadlock demonstration. */
         thread_t *t = thread_table(i);
         if (t->state == T_WAITING && !strncmp(t->name, "dl-", 3)) thread_kill(t->tid);
@@ -107,11 +111,13 @@ void demo_deadlock(int fix) {
     if (fix) {
         sem_wait(&done); sem_wait(&done);
         kprintf("  [ OK ] both threads completed; circular wait was prevented.\n");
-    } else {
-        thread_sleep(60);                                 /* Allow both workers time to acquire their first lock and block. */
-        if (!detect_deadlock()) kprintf("  [ OK ] no deadlock detected.\n");
-        kprintf("  [ .. ] use 'ps' to inspect WAITING threads; clean them with 'kill <tid>'.\n");
+        return 1;
     }
+    thread_sleep(60);                                     /* Allow both workers time to acquire their first lock and block. */
+    int found = detect_deadlock();
+    if (!found) kprintf("  [ OK ] no deadlock detected.\n");
+    kprintf("  [ .. ] use 'ps' to inspect WAITING threads; clean them with 'kill <tid>'.\n");
+    return found;
 }
 
 /* ---------- 4. Memory ---------- */
@@ -121,8 +127,10 @@ static void print_mem(void) {
             m.total, m.used, m.free, m.nblocks, m.nalloc, m.nfree, m.nfail);
 }
 
-void demo_memtest(void) {
+int demo_memtest(void) {
     void *p[64]; int n = 0;
+    struct meminfo before, after, final;
+    mem_info(&before);
     kprintf("  [ .. ] initial heap state\n");
     print_mem();
     while (n < 64 && (p[n] = kmalloc(16 * 1024)) != 0) n++;
@@ -131,4 +139,111 @@ void demo_memtest(void) {
     for (int i = 0; i < n; i++) kfree(p[i]);
     kprintf("  [ OK ] all test blocks released\n");
     print_mem();
+    mem_info(&after);
+    mem_info(&final);
+    return n > 0 && after.nfail > before.nfail && final.free >= before.free;
+}
+
+/* ---------- 5. Guided rubric tour ---------- */
+static void step_header(int n, const char *title) {
+    console_color(11);
+    kprintf("\n  [%d/8] %s\n", n, title);
+    console_color(15);
+}
+
+static void step_result(const char *what, int ok) {
+    console_color(ok ? 10 : 12);
+    kprintf("  [ %s ] %s\n", ok ? "PASS" : "FAIL", what);
+    console_color(15);
+}
+
+static int demo_vfs(void) {
+    const char *name = "demo.tmp";
+    const char *data = 0;
+    u32 size = 0;
+    int ok = 1;
+
+    fs_delete(name);                         /* Remove a leftover file from an earlier run. */
+    if (fs_create(name) != 0) ok = 0;
+    if (ok && fs_write(name, "hello", 0) != 0) ok = 0;
+    if (ok && (fs_read(name, &data, &size) != 0 || size != 5 || strcmp(data, "hello"))) ok = 0;
+    if (ok && fs_write(name, " world", 1) != 0) ok = 0;
+    if (ok && (fs_read(name, &data, &size) != 0 || size != 11 || strcmp(data, "hello world"))) ok = 0;
+    if (ok && fs_delete(name) != 0) ok = 0;
+    if (ok && fs_read(name, &data, &size) != E_NOENT) ok = 0;
+    return ok;
+}
+
+static int demo_security(void) {
+    int saved = cur_uid;
+    const char *data = 0;
+    u32 size = 0;
+    int denied, allowed;
+
+    cur_uid = UID_GUEST;
+    denied = (fs_read("secret.txt", &data, &size) == E_PERM);
+    cur_uid = UID_ROOT;
+    allowed = (fs_read("secret.txt", &data, &size) == 0);
+    cur_uid = saved;
+
+    kprintf("  guest read secret.txt : %s\n", denied ? "denied" : "not denied (unexpected)");
+    kprintf("  root  read secret.txt : %s\n", allowed ? "allowed" : "denied (unexpected)");
+    return denied && allowed;
+}
+
+void demo_all(void) {
+    int pass = 0, total = 0, ok;
+
+    console_color(11);
+    kputs("\n  QUANTUMOS GRADING TOUR - minimum requirements 1 to 8\n");
+    console_color(8);
+    kputs("  --------------------------------------------------------------\n");
+    console_color(15);
+
+    step_header(1, "Bootstrapping & CLI");
+    kputs("  The kernel booted in QEMU and this shell is executing commands.\n");
+    total++; pass++;
+    step_result("kernel boot + internal command line", 1);
+
+    step_header(2, "Process & thread lifecycle");
+    total++; ok = demo_threads(); pass += ok;
+    step_result("two kernel threads changed state until TERMINATED", ok);
+
+    step_header(3, "Preemptive CPU scheduling");
+    ok = (ctx_switches > 0);
+    total++; pass += ok;
+    kprintf("  context switches observed: %u (quantum %d ticks)\n", ctx_switches, QUANTUM);
+    step_result("timer-driven round robin with real context switches", ok);
+
+    step_header(4, "Synchronization & race condition");
+    total++; ok = demo_race(); pass += ok;
+    step_result("unsafe counter lost updates; mutex made it consistent", ok);
+
+    step_header(5, "Deadlock & prevention");
+    {
+        int detected = demo_deadlock(0);
+        int fixed = demo_deadlock(1);
+        ok = detected && fixed;
+    }
+    total++; pass += ok;
+    step_result("circular wait detected; ordered locking avoided it", ok);
+
+    step_header(6, "Dynamic memory allocator");
+    total++; ok = demo_memtest(); pass += ok;
+    step_result("allocation, release, and safe out-of-memory handling", ok);
+
+    step_header(7, "Virtual file system CRUD");
+    total++; ok = demo_vfs(); pass += ok;
+    step_result("create/read/update/delete on the RAM filesystem", ok);
+
+    step_header(8, "Protection & access rights");
+    total++; ok = demo_security(); pass += ok;
+    step_result("unauthorized access denied, root access allowed", ok);
+
+    console_color(11);
+    kprintf("\n  RESULT: %d/%d checks passed\n", pass, total);
+    console_color(pass == total ? 10 : 12);
+    kputs(pass == total ? "  [ OK ] all minimum requirements demonstrated.\n"
+                        : "  [WARN] review the failed checks above.\n");
+    console_color(15);
 }
