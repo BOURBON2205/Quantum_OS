@@ -6,6 +6,26 @@
 
 static void *h_ptr[16];
 static u32 h_sz[16];
+#define SHELL_UNDO_DEPTH 16
+enum undo_kind { UNDO_NONE, UNDO_FILESYSTEM, UNDO_USER, UNDO_TRACE, UNDO_ALLOC, UNDO_FREE, UNDO_UNSUPPORTED };
+struct undo_entry { enum undo_kind kind; int value; void *ptr; u32 size; };
+static struct undo_entry undo_history[SHELL_UNDO_DEPTH];
+static int undo_history_count;
+static struct undo_entry *active_undo;
+
+static struct undo_entry *push_undo_entry(void) {
+    if (undo_history_count == SHELL_UNDO_DEPTH) {
+        if (undo_history[0].kind == UNDO_FILESYSTEM) fs_discard_oldest_undo();
+        if (undo_history[0].kind == UNDO_FREE && undo_history[0].ptr)
+            kfree(undo_history[0].ptr);
+        memmove(&undo_history[0], &undo_history[1],
+                sizeof(undo_history[0]) * (SHELL_UNDO_DEPTH - 1));
+        undo_history_count--;
+    }
+    struct undo_entry *entry = &undo_history[undo_history_count++];
+    memset(entry, 0, sizeof(*entry));
+    return entry;
+}
 
 /* ---------- visual helpers ---------- */
 
@@ -69,6 +89,32 @@ static void ui_usage(const char *text) {
     kputc('\n');
 }
 
+static void undo_one_command(void) {
+    if (!undo_history_count) {
+        ui_info("Nothing to undo.");
+        return;
+    }
+    struct undo_entry entry = undo_history[--undo_history_count];
+    int undo_error = 0;
+    if (entry.kind == UNDO_FILESYSTEM) undo_error = fs_undo_last();
+    else if (entry.kind == UNDO_USER) cur_uid = entry.value;
+    else if (entry.kind == UNDO_TRACE) trace_on = entry.value;
+    else if (entry.kind == UNDO_ALLOC) {
+        int id = entry.value;
+        if (id >= 0 && id < 16 && h_ptr[id]) {
+            kfree(h_ptr[id]); h_ptr[id] = 0; h_sz[id] = 0;
+        }
+    } else if (entry.kind == UNDO_FREE) {
+        int id = entry.value;
+        if (id >= 0 && id < 16 && !h_ptr[id]) {
+            h_ptr[id] = entry.ptr; h_sz[id] = entry.size;
+        }
+    } else if (entry.kind == UNDO_UNSUPPORTED) undo_error = E_PERM;
+    console_restore_undo_state();
+    if (undo_error < 0)
+        ui_error("Screen restored, but the command effect could not be undone.");
+}
+
 void banner(void) {
     console_color(11);
     kputs("\n");
@@ -112,10 +158,22 @@ static const char *help_name(const char *choice) {
     return choice;
 }
 
-static void help_category(const char *choice) {
+static void show_help_category(const char *choice) {
     const char *t = help_name(choice);
     if (!choice) {
-        console_clear();
+        console_clear_page();
+        ui_header("HELP / COMMAND MENU", "Enter 1-7 for details, or run a command");
+        ui_row("1", "number conversion");
+        ui_row("2", "system information");
+        ui_row("3", "processes and CPU scheduling");
+        ui_row("4", "memory management");
+        ui_row("5", "file storage");
+        ui_row("6", "users and permissions");
+        ui_row("7", "operating-system demonstrations");
+        ui_rule();
+        ui_info("Type 1-7 to open a category, or enter a command directly.");
+        ui_info("Examples: convert | ps | meminfo | ls");
+        ui_info("Type 'back' to undo one of the last 16 commands.");
         return;
     }
     console_clear_page();
@@ -126,7 +184,7 @@ static void help_category(const char *choice) {
         ui_info("Bases: bin = 2, oct = 8, dec = 10, hex = 16");
         ui_info("Example: 2A in hex is 42 in decimal.");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -138,7 +196,7 @@ static void help_category(const char *choice) {
         ui_row("echo <text>", "print text");
         ui_row("reboot / halt", "restart / stop the virtual machine");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -151,7 +209,7 @@ static void help_category(const char *choice) {
         ui_row("kill <id>", "stop a thread using its ID");
         ui_info("A thread is a unit of work scheduled by the CPU.");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -163,7 +221,7 @@ static void help_category(const char *choice) {
         ui_row("memtest", "run the memory stress test");
         ui_info("Example: alloc 128, then free 0 (if handle 0 was returned).");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -177,7 +235,7 @@ static void help_category(const char *choice) {
         ui_row("rm <name>", "delete a file");
         ui_info("Files are stored in RAM and reset when the OS restarts.");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -190,7 +248,7 @@ static void help_category(const char *choice) {
         ui_info("Permission digits: 4 read, 2 write, 1 execute; add them together.");
         ui_info("Example: 6 means read + write. This is a teaching model.");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -201,7 +259,7 @@ static void help_category(const char *choice) {
         ui_row("deadlock", "create and detect a circular wait");
         ui_row("deadlock fix", "show a deadlock prevention strategy");
         console_color(8);
-        kputs("  Type 'help' to return to the main menu.\n");
+        kputs("  Type 'help' to show the category menu.\n");
         console_color(15);
         return;
     }
@@ -220,7 +278,12 @@ static void help_category(const char *choice) {
     ui_rule();
     ui_info("Type 1-7 to open a category, or enter a command directly.");
     ui_info("Examples: convert | ps | meminfo | ls");
+    ui_info("Type 'back' to undo one of the last 16 commands.");
     ui_info("Scroll with the mouse wheel or PageUp / PageDown.");
+}
+
+static void open_page(const char *page) {
+    show_help_category(page && !strcmp(page, "root") ? 0 : page);
 }
 
 static int split(char *line, char **argv, int max) {
@@ -348,10 +411,11 @@ static int ask_base(void) {
         kputs("  3  Octal        digits 0 to 7      Example: 17\n");
         kputs("  4  Hexadecimal  0 to 9 and A to F  Example: 2A\n");
         console_color(7);
-        kputs("  Your choice (1-4, 0 to cancel): ");
+        kputs("  Your choice (1-4, 0 to cancel, 'back' for STEP 1): ");
         console_color(15);
         readline(choice, sizeof(choice));
 
+        if (!strcmp(choice, "back")) return -2;
         if (parse_u32_arg(choice, &selected) && selected == 0) return -1;
         if (parse_u32_arg(choice, &selected) && selected >= 1 && selected <= 4) {
             if (selected == 1) return 10;
@@ -363,32 +427,50 @@ static int ask_base(void) {
     }
 }
 
-static void convert_number(int ac, char **av) {
+static void show_convert_input(void) {
+    ui_header("NUMBER CONVERTER", "One input, four equivalent representations");
+    console_color(7);
+    kputs("  The base tells the OS how to read the digits you type.\n");
+    kputs("  The same value can be written in four different ways.\n");
+    console_color(11);
+    kputs("\n  STEP 1 - ENTER YOUR NUMBER\n");
+    console_color(7);
+    kputs("  Type the number exactly as you see it.\n");
+    console_color(14);
+    kputs("  42 = decimal   101010 = binary\n");
+    kputs("  52 = octal     2A = hexadecimal\n");
+    console_color(11);
+    kputs("  Number (or 'back' to leave): ");
+    console_color(15);
+}
+
+/* Returns 1 when the user asks to undo the convert command from STEP 1. */
+static int convert_number(int ac, char **av) {
     char number[64];
     int source = 0, target = 0;
     const char *input;
 
     if (ac == 1) {
-        ui_header("NUMBER CONVERTER", "One input, four equivalent representations");
-        console_color(7);
-        kputs("  The base tells the OS how to read the digits you type.\n");
-        kputs("  The same value can be written in four different ways.\n");
-        console_color(11);
-        kputs("\n  STEP 1 - ENTER YOUR NUMBER\n");
-        console_color(7);
-        kputs("  Type the number exactly as you see it.\n");
-        console_color(14);
-        kputs("  42 = decimal   101010 = binary\n");
-        kputs("  52 = octal     2A = hexadecimal\n");
-        console_color(11);
-        kputs("  Number: ");
-        console_color(15);
-        readline(number, sizeof(number));
-        if (!number[0]) { ui_info("Conversion cancelled."); return; }
+        for (;;) {
+            show_convert_input();
+            readline(number, sizeof(number));
+            if (!strcmp(number, "back")) return 1;
+            if (!number[0]) { ui_info("Conversion cancelled."); return 0; }
 
-        source = ask_base();
-        if (source <= 0) { ui_info("Conversion cancelled."); return; }
-        input = number;
+            source = ask_base();
+            if (source == -2) continue;
+            if (source <= 0) { ui_info("Conversion cancelled."); return 0; }
+            input = number;
+
+            u32 interactive_value;
+            int interactive_negative;
+            if (!parse_number(input, source, &interactive_value, &interactive_negative)) {
+                ui_error("This value does not match the selected number format.");
+                ui_info("Enter the number again, or type 'back' at STEP 2 to return here.");
+                continue;
+            }
+            break;
+        }
     } else if (ac >= 2 && ac <= 4) {
         input = av[1];
         if (ac >= 3) source = number_base(av[2]);
@@ -396,11 +478,11 @@ static void convert_number(int ac, char **av) {
         if ((ac >= 3 && !source) || (ac == 4 && !target)) {
             ui_error("Unknown base. Use bin, oct, dec or hex.");
             ui_usage("convert 2A hex dec");
-            return;
+            return 0;
         }
     } else {
         ui_usage("convert [number [source [target]]]");
-        return;
+        return 0;
     }
 
     u32 value;
@@ -408,7 +490,7 @@ static void convert_number(int ac, char **av) {
     if (!parse_number(input, source, &value, &negative)) {
         ui_error("This value does not match the selected number format.");
         ui_info("Binary: only 0-1. Octal: 0-7. Decimal: 0-9. Hexadecimal: 0-9 and A-F.");
-        return;
+        return 0;
     }
 
     console_color(11);
@@ -431,6 +513,7 @@ static void convert_number(int ac, char **av) {
     console_color(7);
     kputs("  Tip: run 'convert' to try another number.\n");
     console_color(15);
+    return 0;
 }
 
 void shell_run(void) {
@@ -452,10 +535,13 @@ void shell_run(void) {
 
         int ac = split(line, av, 8);
         if (!ac) continue;
+        int is_back = ac == 1 && !strcmp(av[0], "back");
+        active_undo = is_back ? 0 : push_undo_entry();
+        if (!is_back) console_save_undo_state();
 
         /* Numbered menu shortcuts: typing 1-7 opens the matching help page. */
         if (ac == 1 && av[0][1] == 0 && av[0][0] >= '1' && av[0][0] <= '7') {
-            help_category(av[0]);
+            open_page(av[0]);
             continue;
         }
 
@@ -465,13 +551,19 @@ void shell_run(void) {
            01. CALCULATOR
            ================================================================ */
         if (!strcmp(c, "convert")) {
-            convert_number(ac, av);
+            if (convert_number(ac, av)) {
+                undo_one_command();
+                continue;
+            }
 
         /* ================================================================
            02. SYSTEM
            ================================================================ */
         } else if (!strcmp(c, "help") || !strcmp(c, "menu") || !strcmp(c, "?")) {
-            help_category(ac > 1 ? av[1] : 0);
+            open_page(ac > 1 ? av[1] : "root");
+
+        } else if (!strcmp(c, "back")) {
+            undo_one_command();
 
         } else if (!strcmp(c, "about")) {
             ui_header("SYSTEM INFORMATION", "QuantumOS kernel profile");
@@ -522,8 +614,15 @@ void shell_run(void) {
 
         } else if (!strcmp(c, "trace")) {
             if (ac > 1) {
-                if (!strcmp(av[1], "on")) trace_on = 1;
-                else if (!strcmp(av[1], "off")) trace_on = 0;
+                if (!strcmp(av[1], "on")) {
+                    active_undo->value = trace_on;
+                    trace_on = 1;
+                    active_undo->kind = UNDO_TRACE;
+                } else if (!strcmp(av[1], "off")) {
+                    active_undo->value = trace_on;
+                    trace_on = 0;
+                    active_undo->kind = UNDO_TRACE;
+                }
                 else { kputs("Usage: trace on|off\n"); continue; }
             }
             kprintf("Thread trace: %s\n", trace_on ? "ON" : "OFF");
@@ -538,7 +637,7 @@ void shell_run(void) {
                 } else {
                     int result = thread_kill((int)tid);
                     if (result) kputs("Thread not found or not safe to terminate.\n");
-                    else kputs("Thread terminated.\n");
+                    else { active_undo->kind = UNDO_UNSUPPORTED; kputs("Thread terminated.\n"); }
                 }
             }
 
@@ -582,6 +681,8 @@ void shell_run(void) {
             } else {
                 h_ptr[id] = p;
                 h_sz[id] = n;
+                active_undo->kind = UNDO_ALLOC;
+                active_undo->value = id;
                 kprintf("Handle %d: %u byte @ %p\n", id, n, p);
             }
 
@@ -592,12 +693,16 @@ void shell_run(void) {
             if (id < 0 || !h_ptr[id]) {
                 kprintf("Invalid handle.\n");
             } else {
-                kfree(h_ptr[id]);
+                active_undo->ptr = h_ptr[id];
+                active_undo->size = h_sz[id];
+                active_undo->kind = UNDO_FREE;
+                active_undo->value = id;
                 h_ptr[id] = 0;
                 kprintf("Handle %d released (%u byte)\n", id, h_sz[id]);
             }
 
         } else if (!strcmp(c, "memtest")) {
+            active_undo->kind = UNDO_UNSUPPORTED;
             demo_memtest();
 
         /* ================================================================
@@ -609,8 +714,11 @@ void shell_run(void) {
         } else if (!strcmp(c, "touch")) {
             if (ac < 2)
                 kprintf("Usage: touch <file>\n");
-            else
-                report(fs_create(av[1]));
+            else {
+                int r = fs_create(av[1]);
+                report(r);
+                if (!r) active_undo->kind = UNDO_FILESYSTEM;
+            }
 
         } else if (!strcmp(c, "write") || !strcmp(c, "append")) {
             if (ac < 3) {
@@ -620,7 +728,7 @@ void shell_run(void) {
 
             int r = fs_write(av[1], rest(orig, 2), c[0] == 'a');
             report(r);
-            if (!r) kprintf("OK\n");
+            if (!r) { active_undo->kind = UNDO_FILESYSTEM; kprintf("OK\n"); }
 
         } else if (!strcmp(c, "cat")) {
             if (ac < 2) {
@@ -646,7 +754,7 @@ void shell_run(void) {
             } else {
                 int r = fs_delete(av[1]);
                 report(r);
-                if (!r) kprintf("OK\n");
+                if (!r) { active_undo->kind = UNDO_FILESYSTEM; kprintf("OK\n"); }
             }
 
         /* ================================================================
@@ -661,12 +769,16 @@ void shell_run(void) {
                 continue;
             }
 
+            int old_uid = cur_uid;
             int r = user_switch(av[1], ac > 2 ? av[2] : 0);
             if (r < 0)
                 kprintf("su: failed (%s)\n",
                         r == E_PERM ? "wrong password" : "unknown user");
-            else
+            else {
+                active_undo->kind = UNDO_USER;
+                active_undo->value = old_uid;
                 kprintf("Current user: %s\n", uid_name(cur_uid));
+            }
 
         } else if (!strcmp(c, "chmod")) {
             if (ac < 3 || strlen(av[1]) != 2) {
@@ -681,18 +793,21 @@ void shell_run(void) {
             }
             int r = fs_chmod(av[2], av[1][0] - '0', av[1][1] - '0');
             report(r);
-            if (!r) kprintf("OK\n");
+            if (!r) { active_undo->kind = UNDO_FILESYSTEM; kprintf("OK\n"); }
 
         /* ================================================================
            07. KERNEL DEMONSTRATIONS
            ================================================================ */
         } else if (!strcmp(c, "race")) {
+            active_undo->kind = UNDO_UNSUPPORTED;
             demo_race();
 
         } else if (!strcmp(c, "deadlock")) {
+            active_undo->kind = UNDO_UNSUPPORTED;
             demo_deadlock(ac > 1 && !strcmp(av[1], "fix"));
 
         } else if (!strcmp(c, "demo")) {
+            active_undo->kind = UNDO_UNSUPPORTED;
             demo_all();
 
         /* ================================================================
