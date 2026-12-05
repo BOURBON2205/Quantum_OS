@@ -693,6 +693,9 @@ void shell_run(void) {
             demo_deadlock(ac > 1 && !strcmp(av[1], "fix"));
 
         } else if (!strcmp(c, "demo")) {
+            /* Enter the demonstrations page first (clears the screen and
+               releases the fixed banner area), then run the full tour. */
+            help_category("7");
             demo_all();
 
         /* ================================================================
