@@ -286,6 +286,28 @@ static void open_page(const char *page) {
     show_help_category(page && !strcmp(page, "root") ? 0 : page);
 }
 
+/* Commands run directly from the main menu start on a fresh full-screen page,
+   just like the 'demo' tour, instead of printing in the small area below the
+   fixed boot banner. */
+static const char *command_category(const char *c) {
+    if (!strcmp(c, "convert")) return "1";
+    if (!strcmp(c, "about") || !strcmp(c, "uptime") ||
+        !strcmp(c, "reboot") || !strcmp(c, "halt")) return "2";
+    if (!strcmp(c, "ps") || !strcmp(c, "threads") ||
+        !strcmp(c, "sched") || !strcmp(c, "trace") ||
+        !strcmp(c, "kill")) return "3";
+    if (!strcmp(c, "meminfo") || !strcmp(c, "alloc") ||
+        !strcmp(c, "free") || !strcmp(c, "memtest")) return "4";
+    if (!strcmp(c, "ls") || !strcmp(c, "touch") ||
+        !strcmp(c, "write") || !strcmp(c, "append") ||
+        !strcmp(c, "cat") || !strcmp(c, "rm")) return "5";
+    if (!strcmp(c, "whoami") || !strcmp(c, "su") ||
+        !strcmp(c, "chmod")) return "6";
+    if (!strcmp(c, "race") || !strcmp(c, "deadlock") ||
+        !strcmp(c, "demo")) return "7";
+    return 0;
+}
+
 static int split(char *line, char **argv, int max) {
     int n = 0;
     while (*line && n < max) {
@@ -547,6 +569,9 @@ void shell_run(void) {
 
         const char *c = av[0];
 
+        const char *category = command_category(c);
+        if (category) show_help_category(category);
+
         /* ================================================================
            01. CALCULATOR
            ================================================================ */
@@ -807,9 +832,6 @@ void shell_run(void) {
             demo_deadlock(ac > 1 && !strcmp(av[1], "fix"));
 
         } else if (!strcmp(c, "demo")) {
-            /* Enter the demonstrations page first (clears the screen and
-               releases the fixed banner area), then run the full tour. */
-            show_help_category("7");
             active_undo->kind = UNDO_UNSUPPORTED;
             demo_all();
 
