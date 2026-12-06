@@ -218,6 +218,7 @@ int user_switch(const char *name, const char *password);
 int  demo_threads(void);
 int  demo_race(void);
 int  demo_deadlock(int fix);
+int  demo_semaphore(void);
 int  demo_memtest(void);
 void demo_all(void);
 

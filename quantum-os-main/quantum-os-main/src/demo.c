@@ -120,7 +120,62 @@ int demo_deadlock(int fix) {
     return found;
 }
 
-/* ---------- 4. Memory ---------- */
+/* ---------- 4. Counting semaphore: producer / consumer ---------- */
+#define SEM_BUF   4
+#define SEM_ITEMS 6
+
+static sem_t sem_slots, sem_items, sem_done;
+static mutex_t sem_lock;
+static int sem_buf[SEM_BUF];
+static int sem_in, sem_out;
+
+static void sem_producer(void *a) {
+    (void)a;
+    for (int item = 1; item <= SEM_ITEMS; item++) {
+        sem_wait(&sem_slots);                        /* Wait for an empty buffer slot. */
+        mutex_lock(&sem_lock);
+        sem_buf[sem_in] = item;
+        kprintf("  [producer] produced item %d into slot %d\n", item, sem_in);
+        sem_in = (sem_in + 1) % SEM_BUF;
+        mutex_unlock(&sem_lock);
+        sem_post(&sem_items);                        /* Signal that one item is available. */
+        thread_sleep(3);
+    }
+    sem_post(&sem_done);
+}
+
+static void sem_consumer(void *a) {
+    (void)a;
+    for (int n = 0; n < SEM_ITEMS; n++) {
+        sem_wait(&sem_items);                        /* Wait until an item is available. */
+        mutex_lock(&sem_lock);
+        int item = sem_buf[sem_out];
+        kprintf("  [consumer] consumed item %d from slot %d\n", item, sem_out);
+        sem_out = (sem_out + 1) % SEM_BUF;
+        mutex_unlock(&sem_lock);
+        sem_post(&sem_slots);                        /* Signal that one slot is free again. */
+        thread_sleep(5);
+    }
+    sem_post(&sem_done);
+}
+
+int demo_semaphore(void) {
+    sem_init(&sem_slots, SEM_BUF);                   /* Empty slots available. */
+    sem_init(&sem_items, 0);                         /* Filled slots available. */
+    sem_init(&sem_done, 0);
+    mutex_init(&sem_lock, "buffer-lock");
+    sem_in = 0; sem_out = 0;
+
+    kprintf("  [DEMO] producer/consumer over a %d-slot buffer using counting semaphores.\n", SEM_BUF);
+    kprintf("  [ .. ] the producer makes %d items, the consumer takes %d.\n", SEM_ITEMS, SEM_ITEMS);
+    thread_create("producer", sem_producer, 0);
+    thread_create("consumer", sem_consumer, 0);
+    sem_wait(&sem_done); sem_wait(&sem_done);        /* Block until both workers finish. */
+    kprintf("  [ OK ] all items produced and consumed; semaphores paced the buffer.\n");
+    return 1;
+}
+
+/* ---------- 5. Memory ---------- */
 static void print_mem(void) {
     struct meminfo m; mem_info(&m);
     kprintf("  total=%u  used=%u  available=%u  blocks=%u  (alloc=%u free=%u failed=%u)\n",
@@ -144,7 +199,7 @@ int demo_memtest(void) {
     return n > 0 && after.nfail > before.nfail && final.free >= before.free;
 }
 
-/* ---------- 5. Guided rubric tour ---------- */
+/* ---------- 6. Guided rubric tour ---------- */
 static void step_header(int n, const char *title) {
     console_color(11);
     kprintf("\n  [%d/8] %s\n", n, title);

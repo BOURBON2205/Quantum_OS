@@ -76,6 +76,7 @@ threads
 sched
 ps
 race
+semaphore
 deadlock
 deadlock fix
 meminfo

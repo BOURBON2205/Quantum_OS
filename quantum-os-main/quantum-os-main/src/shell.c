@@ -256,6 +256,7 @@ static void show_help_category(const char *choice) {
         ui_header("07  DEMONSTRATIONS", "See operating-system concepts in action");
         ui_row("demo all", "run the full 8-point grading tour");
         ui_row("race", "compare unsafe and protected shared data");
+        ui_row("semaphore", "producer-consumer with counting semaphores");
         ui_row("deadlock", "create and detect a circular wait");
         ui_row("deadlock fix", "show a deadlock prevention strategy");
         console_color(8);
@@ -304,7 +305,7 @@ static const char *command_category(const char *c) {
     if (!strcmp(c, "whoami") || !strcmp(c, "su") ||
         !strcmp(c, "chmod")) return "6";
     if (!strcmp(c, "race") || !strcmp(c, "deadlock") ||
-        !strcmp(c, "demo")) return "7";
+        !strcmp(c, "semaphore") || !strcmp(c, "demo")) return "7";
     return 0;
 }
 
@@ -830,6 +831,10 @@ void shell_run(void) {
         } else if (!strcmp(c, "deadlock")) {
             active_undo->kind = UNDO_UNSUPPORTED;
             demo_deadlock(ac > 1 && !strcmp(av[1], "fix"));
+
+        } else if (!strcmp(c, "semaphore")) {
+            active_undo->kind = UNDO_UNSUPPORTED;
+            demo_semaphore();
 
         } else if (!strcmp(c, "demo")) {
             active_undo->kind = UNDO_UNSUPPORTED;
