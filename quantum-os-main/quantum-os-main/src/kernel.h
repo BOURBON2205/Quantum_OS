@@ -71,6 +71,8 @@ void console_clear_workspace(void);
 void console_clear_page(void);
 void console_color(u8 color);
 void console_set_header_end(void);
+void console_save_undo_state(void);
+void console_restore_undo_state(void);
 void console_scroll_view(int lines);
 void console_get_cursor(int *x, int *y);
 int  console_get_mouse_click(int *x, int *y);
@@ -201,6 +203,8 @@ int         fs_write(const char *name, const char *text, int append);
 int         fs_read(const char *name, const char **data, u32 *size);
 int         fs_delete(const char *name);
 int         fs_chmod(const char *name, int owner, int other);
+int         fs_undo_last(void);
+void        fs_discard_oldest_undo(void);
 void        fs_list(void);
 const char *fs_err(int error);
 

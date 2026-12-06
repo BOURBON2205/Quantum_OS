@@ -17,11 +17,21 @@ static volatile u16 *const vga = (volatile u16 *)0xB8000;
 static int cx, cy;
 static int scroll_top;            /* baris < scroll_top = header tetap, tidak ikut scroll */
 #define SCROLLBACK_LINES 128
+#define CONSOLE_UNDO_DEPTH 16
 static u16 scrollback[SCROLLBACK_LINES][VGA_W];
 static int sb_head, sb_count, view_offset;
 static u16 view_live[VGA_H][VGA_W];
 static int view_saved;
 static u8  attr = 15;             /* warna teks saat ini (putih terang) */
+struct console_state {
+    u16 screen[VGA_H][VGA_W];
+    u16 scrollback[SCROLLBACK_LINES][VGA_W];
+    u16 live[VGA_H][VGA_W];
+    int cx, cy, scroll_top, sb_head, sb_count, view_offset, view_saved;
+    u8 attr;
+};
+static struct console_state undo_states[CONSOLE_UNDO_DEPTH];
+static int undo_state_count;
 static int mouse_enabled, mouse_active;
 static int mouse_px, mouse_py, mouse_pos, mouse_buttons;
 static int mouse_click_pending, mouse_click_x, mouse_click_y;
@@ -235,6 +245,69 @@ void console_color(u8 c) {
 }
 
 void console_set_header_end(void) { scroll_top = cy; }
+
+void console_save_undo_state(void) {
+    if (undo_state_count == CONSOLE_UNDO_DEPTH) {
+        memmove(&undo_states[0], &undo_states[1],
+                sizeof(undo_states[0]) * (CONSOLE_UNDO_DEPTH - 1));
+        undo_state_count--;
+    }
+    struct console_state *state = &undo_states[undo_state_count++];
+    mouse_undraw();
+    for (int y = 0; y < VGA_H; y++)
+        for (int x = 0; x < VGA_W; x++)
+            state->screen[y][x] = vga[y * VGA_W + x];
+    memcpy(state->scrollback, scrollback, sizeof(scrollback));
+    memcpy(state->live, view_live, sizeof(view_live));
+    state->cx = cx; state->cy = cy; state->scroll_top = scroll_top;
+    state->sb_head = sb_head; state->sb_count = sb_count;
+    state->view_offset = view_offset; state->view_saved = view_saved;
+    state->attr = attr;
+    mouse_draw();
+}
+
+void console_restore_undo_state(void) {
+    if (!undo_state_count) return;
+    struct console_state *state = &undo_states[--undo_state_count];
+    mouse_undraw();
+    for (int y = 0; y < VGA_H; y++)
+        for (int x = 0; x < VGA_W; x++)
+            vga[y * VGA_W + x] = state->screen[y][x];
+    memcpy(scrollback, state->scrollback, sizeof(scrollback));
+    memcpy(view_live, state->live, sizeof(view_live));
+    cx = state->cx; cy = state->cy; scroll_top = state->scroll_top;
+    sb_head = state->sb_head; sb_count = state->sb_count;
+    view_offset = state->view_offset; view_saved = state->view_saved;
+    attr = state->attr;
+    serial_puts("\033[0m\033[2J");
+    for (int y = 0; y < VGA_H; y++) {
+        serial_puts("\033[");
+        serial_putc((char)('0' + ((y + 1) / 10)));
+        serial_putc((char)('0' + ((y + 1) % 10)));
+        serial_puts(";1H");
+        u8 last_attr = 0xFF;
+        for (int x = 0; x < VGA_W; x++) {
+            u16 cell = state->screen[y][x];
+            u8 cell_attr = (u8)(cell >> 8) & 15;
+            if (cell_attr != last_attr) {
+                console_color(cell_attr);
+                last_attr = cell_attr;
+            }
+            char ch = (char)(cell & 0xFF);
+            serial_putc(ch >= 32 ? ch : ' ');
+        }
+    }
+    console_color(attr);
+    serial_puts("\033[");
+    serial_putc((char)('0' + ((cy + 1) / 10)));
+    serial_putc((char)('0' + ((cy + 1) % 10)));
+    serial_putc(';');
+    serial_putc((char)('0' + ((cx + 1) / 10)));
+    serial_putc((char)('0' + ((cx + 1) % 10)));
+    serial_putc('H');
+    hw_cursor();
+    mouse_draw();
+}
 
 void console_get_cursor(int *x, int *y) {
     if (x) *x = cx;
