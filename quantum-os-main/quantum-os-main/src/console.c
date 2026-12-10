@@ -53,6 +53,29 @@ static void serial_init(void) {
 static void serial_putc(char c) { while (!(inb(COM1 + 5) & 0x20)) ; outb(COM1, (u8)c); }
 static void serial_puts(const char *s) { while (*s) serial_putc(*s++); }
 
+/* Palet gradasi logo: hanya memakai warna 1-6 dan 9 (tidak dipakai UI).
+ * Nilai DAC 6-bit: 0..63 per kanal R/G/B. */
+static void palette_init(void) {
+    static const u8 grad[7][3] = {
+        { 8, 16, 38 },  /* navy, tetap kelihatan di hitam */
+        { 12, 28, 54 },
+        { 18, 42, 63 },
+        { 28, 52, 63 }, /* biru terang                    */
+        { 44, 60, 63 }, /* highlight / rim atas           */
+        { 14, 30, 54 },
+        { 8, 16, 36 }   /* biru kehitam                   */
+    };
+    /* Atribut text mode tidak selalu = nomor DAC: 6 -> DAC 0x14,
+     * 9 (bright) -> DAC 0x39. Warna-warna ini tidak dipakai UI. */
+    static const u8 idx[7] = { 1, 2, 3, 4, 5, 0x14, 0x39 };
+    for (int i = 0; i < 7; i++) {
+        outb(0x3C8, idx[i]);
+        outb(0x3C9, grad[i][0]);
+        outb(0x3C9, grad[i][1]);
+        outb(0x3C9, grad[i][2]);
+    }
+}
+
 /* ---------- VGA ---------- */
 static void hw_cursor(void) {                       /* kursor berkedip mengikuti posisi ketik */
     outb(0x3D4, 0x0A); outb(0x3D5, 0x0D);
@@ -369,6 +392,7 @@ void console_clear(void) {
 
 void console_init(void) {
     serial_init();
+    palette_init();
     outb(0x3D4, 0x0A); outb(0x3D5, 0x0D);           /* bentuk kursor: garis bawah tebal */
     outb(0x3D4, 0x0B); outb(0x3D5, 0x0F);
     for (int i = 0; i < VGA_W * VGA_H; i++) vga[i] = 0x0700 | ' ';
@@ -380,7 +404,9 @@ void console_init(void) {
 
 void kputc(char c) {
     if (c == '\n') serial_putc('\r');
-    serial_putc(c);
+    /* Blok CP437 (>= 0x80) tidak dikirim mentah ke serial. */
+    if ((u8)c < 0x80) serial_putc(c);
+    else serial_putc((u8)c == 0xDB ? '#' : ' ');
     vga_putc(c);
 }
 

@@ -1,0 +1,956 @@
+================================================================================
+  PANDUAN QUANTUMOS  +  MODE VNC  +  DAFTAR PERINTAH TERSEMBUNYI
+================================================================================
+  Proyek   : ~/Quantum_OS/quantum-os-main/quantum-os-main
+  Build    : QuantumOS v1.0 (edukatif, i386 protected mode, 32-bit)
+  Metode   : hasil audit src/shell.c (854 baris) + uji langsung di QEMU
+  Catatan  : ini build LAMA/verbose. Versi di ~/quantum-os lebih baru
+             (converter jadi alur utama, output ringkas, ada tombol klik).
+================================================================================
+
+
+--------------------------------------------------------------------------------
+0. RINGKASAN 30 DETIK
+--------------------------------------------------------------------------------
+  Menu utama membagi perintah jadi 7 kategori:
+
+    1 Convert numbers        2 System information
+    3 Processes & CPU        4 Memory management
+    5 Files                  6 Users & permissions
+    7 Demonstrations
+
+  Ketik nomor 1-7 untuk membuka halaman bantuan kategori, atau ketik
+  perintahnya langsung. Yang TIDAK tertulis di menu ada di bagian 4 & 5
+  (mis. 'menu', '?', 'back', 'demo' tanpa argumen, alias basis angka,
+  prefix 0x/0b/0o, dan tombol PageUp/PageDown/mouse wheel).
+
+  Semua perintah yang dijalankan dari prompt akan MENCETAK dulu tabel
+  bantuan kategorinya, baru hasilnya. Itu memang desain build ini,
+  bukan error (lihat bagian 7).
+
+
+--------------------------------------------------------------------------------
+1. CARA MENJALANKAN
+--------------------------------------------------------------------------------
+1.1  make run
+     Jendela QEMU + serial di terminal. Butuh X11/Wayland yang hidup.
+     Sudah memakai '-display gtk,zoom-to-fit=on', jadi tampilan VGA
+     ikut membesar saat jendela di-maximize (lihat 1.4).
+     Kalau muncul:
+        Gdk-Message: Error reading events from display: Connection reset by peer
+     berarti tidak ada X server yang bisa dihubungi (mis. di server/SSH/
+     sandbox). Kernel sudah boot, yang gagal cuma jendelanya. Pakai 1.2/1.3.
+
+1.2  make run-serial
+     Tanpa jendela, semuanya di terminal. Ini yang paling aman untuk
+     server/SSH. Keluar: Ctrl+A lalu X (escape QEMU), atau ketik 'halt'.
+
+1.3  make run-vnc  (TAMBAHAN, tidak butuh X sama sekali)
+     QEMU membuka server VNC sendiri, jadi bisa dijalankan di server
+     headless dan dilihat dari komputer lain pakai VNC viewer.
+
+     Tambahkan 2 baris ini ke Makefile (di bawah target 'run'):
+
+         run-vnc: $(KERNEL)
+         	qemu-system-i386 -kernel $(KERNEL) -m 64M -serial stdio -vnc :1
+
+     Jangan lupa tambahkan 'run-vnc' ke baris .PHONY paling atas,
+     supaya tidak bentrok dengan nama file.
+
+     Atau tanpa mengubah Makefile, jalankan langsung:
+
+         qemu-system-i386 -kernel build/quantum.elf -m 64M -serial stdio -vnc :1
+
+     Sudah saya uji: QEMU listen di 0.0.0.0:5901 (display :1 -> port 5900+1).
+
+     Cara menyambung (dari komputer kamu):
+       - TigerVNC / RealVNC Viewer / Remmina / KRDC
+       - Alamat:  localhost:5901   atau   localhost:1
+       - Kalau QEMU di server lain lewat SSH, buat tunnel dulu:
+             ssh -L 5901:localhost:5901 user@server
+         lalu sambungkan viewer ke localhost:5901
+
+     Catatan:
+       - Tulisan/layar tampil di jendela VNC (VGA), sedangkan log serial
+         tetap muncul di terminal tempat 'make run-vnc' dijalankan.
+       - Ketik perintah di jendela VNC (keyboard VGA), atau lewat serial.
+       - Ganti display: ':1' = port 5901, ':2' = 5902, dst.
+       - Kalau port dipakai: -vnc :1,websocket=5701 (untuk browser/noVNC),
+         atau pilih nomor display lain.
+       - Menambah password butuh monitor interaktif:
+             -monitor stdio -vnc :1,password=on
+         lalu di monitor: set_password vnc <password>
+       - QEMU di sandbox ini juga bisa '-display none' kalau hanya butuh
+         serial; bedanya dengan run-serial cuma di opsi nographic.
+
+
+1.4  MEMBESARKAN TAMPILAN (masalah "di-maximize tapi tetap kecil")
+     Penyebab: QuantumOS memakai VGA text mode 80x25 (720x400 piksel).
+     QEMU GTK tidak men-scale otomatis, jadi saat jendela diperbesar
+     teksnya tetap kecil di tengah.
+
+     Solusi (sudah dipasang di Makefile):
+         qemu-system-i386 -kernel build/quantum.elf -m 64M -serial stdio \
+             -display gtk,zoom-to-fit=on
+
+     Dengan itu:
+       - maximize jendela  -> teks ikut membesar memenuhi jendela
+       - Ctrl+Alt+F        -> fullscreen / keluar fullscreen
+       - menu View > Zoom To Fit (centang) = efek yang sama tanpa CLI
+       - 'make run-full'   -> langsung fullscreen (target baru)
+
+     Opsi lain:
+       - -display gtk,zoom-to-fit=on,full-screen=on
+       - -display sdl      -> backend lain; scaling tergantung window manager
+       - VNC               -> scaling diatur VNC viewer (mis. TigerVNC punya
+                              opsi Scale / Full screen)
+
+     Catatan: karena aslinya 80x25 karakter, memperbesar membuat huruf
+     terlihat "kotak-kotak". Itu normal untuk text mode VGA. Kalau ingin
+     tajam di resolusi besar, OS harus pindah ke mode grafis dan
+     menggambar font sendiri (perubahan besar di console.c).
+
+
+--------------------------------------------------------------------------------
+2. CONVERT (NUMBER BASE CALCULATOR) - LENGKAP
+--------------------------------------------------------------------------------
+2.1  Format
+
+     convert                        -> mode interaktif bertahap (STEP 1/2)
+     convert <angka>                -> angka dianggap DESIMAL, cetak 4 basis
+     convert <angka> <asal>         -> cetak 4 basis
+     convert <angka> <asal> <tujuan>-> cetak 1 hasil saja
+
+2.2  Nama basis yang diterima (BANYAK yang tidak tertulis di help)
+
+       BIN : bin, binary, biner, 2
+       OCT : oct, octal, oktal, 8
+       DEC : dec, decimal, desimal, 10
+       HEX : hex, hexadecimal, heksadesimal, 16
+
+     Help hanya menyebut bin/oct/dec/hex. Alias di atas tetap jalan.
+
+2.3  Sintaks angka yang "tersembunyi" (tidak dijelaskan di help)
+
+     - Prefix otomatis: 0b = biner, 0o = oktal, 0x = hex.
+       Prefix menang atas basis argumen, TAPI kalau beda -> ditolak.
+           convert 0xFF hex bin    -> 11111111 (BIN)
+           convert 0b1101 bin      -> 13 desimal
+     - Tanda + / - didukung (hasil tetap bertanda, bukan two's complement):
+           convert -42 dec hex     -> -2A (HEX)
+     - Huruf besar/kecil bebas: 2A = 2a.
+     - Batas 32-bit (u32). Overflow ditolak.
+     - Angka negatif dibatasi sampai 0x80000000.
+
+2.4  Contoh output asli (hasil uji di QEMU)
+
+     guest@quantumos:~$ convert 255 dec
+       Original input : 255 (DEC)
+       Equivalent representations:
+       Binary       (base 2)  : 11111111
+       Octal        (base 8)  : 377
+       Decimal      (base 10) : 255
+       Hexadecimal  (base 16) : FF
+
+     guest@quantumos:~$ convert 2A hex bin
+       Original input : 2A (HEX)
+       Equivalent representations:
+       101010 (BIN)
+
+     guest@quantumos:~$ convert 1010 binary 16
+       Original input : 1010 (BIN)
+       Equivalent representations:
+       A (HEX)
+
+2.5  Mode interaktif (convert tanpa argumen) - tersembunyi detailnya
+
+     STEP 1 - ENTER YOUR NUMBER
+         Number (or 'back' to leave): ................
+     STEP 2 - WHAT KIND OF NUMBER DID YOU ENTER?
+         Your choice (1-4, 0 to cancel, 'back' for STEP 1):
+             1 Decimal   2 Binary   3 Octal   4 Hexadecimal
+
+     Tombol khusus yang tidak tertulis di help:
+         'back'  di STEP 1  -> keluar / membatalkan convert
+         'back'  di STEP 2  -> kembali ke STEP 1 (input ulang angka)
+         '0'     di STEP 2  -> batal
+         salah format        -> otomatis kembali ke STEP 1
+
+2.6  Pesan error dan artinya
+
+     "This value does not match the selected number format."
+         -> digit tidak cocok dengan basis, atau overflow 32-bit.
+     "Unknown base. Use bin, oct, dec or hex."
+         -> argumen basis tidak dikenal (mis. 'convert 2A desimal bin'
+            tidak salah; 'convert 2A hexa bin' salah karena 'hexa').
+     "usage: convert [number [source [target]]]"
+         -> argumen lebih dari 4 kata.
+
+     Jebakan umum:
+         convert 2A          -> GAGAL (dianggap desimal, 'A' bukan digit)
+         convert 2A hex      -> OK, cetak 4 basis
+         convert 2A desimal  -> GAGAL (2A dibaca sebagai desimal)
+
+
+--------------------------------------------------------------------------------
+3. PERINTAH RESMI (yang tercantum di help)
+--------------------------------------------------------------------------------
+  01 CALCULATOR
+     convert [angka [asal [tujuan]]]
+
+  02 SYSTEM
+     about                    profil kernel
+     uptime                   detik + tick sejak boot
+     clear                    bersihkan layar
+     echo <teks>              cetak teks
+     reboot / halt            restart / matikan VM
+
+  03 PROCESSES & CPU
+     ps                       daftar thread + state
+     threads                  demo 2 thread + perubahan state
+     sched                    konfigurasi scheduler
+     trace on|off             tampil/sembunyi log perubahan status thread
+     kill <tid>               hentikan thread
+
+  04 MEMORY
+     meminfo                  kapasitas + pemakaian heap 512 KB
+     alloc <byte>             minta memori, dapat handle 0..15
+     free <handle>            lepas memori
+     memtest                  stress test sampai OOM (kernel aman)
+
+  05 FILES (RAMFS, hilang saat reboot)
+     ls                       daftar berkas + owner + mode + ukuran
+     touch <nama>
+     write <nama> <teks>      timpa isi
+     append <nama> <teks>     tambah di akhir
+     cat <nama>
+     rm <nama>
+
+  06 USERS & PERMISSIONS
+     whoami
+     su guest                 tanpa password
+     su root <password>       password root: toor
+     chmod <OW> <file>        O=owner, W=other; 4=baca 2=tulis 1=execute
+                              contoh: chmod 64 a.txt
+
+  07 DEMONSTRATIONS
+     demo all                 tur penilaian 8 poin (lama, +/- 20 detik)
+     race                     race condition vs mutex
+     semaphore                producer-consumer, buffer 4 slot
+     deadlock                 circular wait + deteksi
+     deadlock fix             urutan mutex disamakan -> selesai
+
+
+--------------------------------------------------------------------------------
+4. PERINTAH TERSEMBUNYI / TIDAK DITAMPILKAN DI HELP
+--------------------------------------------------------------------------------
+  4.1  menu, ?  (alias 'help')
+       shell.c:588   if (!strcmp(c,"help") || !strcmp(c,"menu") || !strcmp(c,"?"))
+       Ketiganya membuka HELP / COMMAND MENU yang sama.
+       Hanya 'help' yang disebut di teks; 'menu' dan '?' tidak.
+
+  4.2  help <nomor>  dan  help <nama kategori>
+       shell.c:149-159 (help_name)
+       "help 1" .. "help 7" membuka halaman kategori.
+       Nama kategori juga diterima:
+            help calculator | system | process | memory
+            help filesystem | security | demo
+       'help root' / 'help' tanpa argumen -> menu utama.
+       'help 99' -> "Unknown section. Enter a number from 1 to 7."
+
+  4.3  Angka 1-7 saja di prompt
+       shell.c:566
+       Ketik '1' lalu Enter = membuka halaman help kategori 1.
+       Ini shortcut halaman, BUKAN menjalankan perintah kategori.
+
+  4.4  back  (UNDO, 16 langkah) - paling berguna & paling sering salah paham
+       shell.c:561, shell.c:92-116, SHELL_UNDO_DEPTH=16
+       'back' membatalkan PERINTAH TERAKHIR, bukan perintah bermakna terakhir.
+       Efek yang bisa dibatalkan:
+            - filesystem : touch / write / append / rm / chmod
+            - user       : 'su' (kembali ke user sebelumnya)
+            - trace      : trace on/off (kembali ke nilai sebelumnya)
+            - alloc      : handle yang baru dibuat ikut di-free
+            - free       : handle dikembalikan (data masih utuh)
+       Yang TIDAK bisa dibatalkan: kill, race, deadlock, semaphore, demo,
+       memtest -> muncul pesan "command effect could not be undone".
+
+       JEBAKAN: perintah read-only seperti 'ls', 'ps', 'about' juga masuk
+       antrean undo. Jadi:
+            touch z.txt
+            ls          <- ini perintah terakhir
+            back        <- membatalkan 'ls' (tidak terlihat efeknya)
+            back        <- baru sekarang z.txt benar-benar dihapus
+       Saat undo, layar direstore ke tampilan sebelumnya
+       (console_restore_undo_state()). Di mode serial, restore ini bisa
+       mencetak satu baris panjang berisi dump layar (kosmetik).
+
+  4.5  convert: seluruh aturan parsing di bagian 2.3-2.5
+       - Alias basis: binary, biner, oktal, desimal, heksadesimal, 2/8/10/16
+       - Prefix 0b / 0o / 0x
+       - Tanda + dan -
+       - 'back' di STEP 1/STEP 2, '0' untuk batal
+       Semua ini tidak dijelaskan di teks help.
+
+  4.6  demo  tanpa argumen
+       shell.c:839
+       'demo' saja = 'demo all' (8 poin). Help hanya menulis 'demo all'.
+       'demo <apa pun>' juga menjalankan demo_all(), argumennya diabaikan.
+
+  4.7  trace  tanpa argumen
+       shell.c:641
+       'trace' saja hanya menampilkan status ON/OFF tanpa mengubahnya.
+       Help hanya menyebut 'trace on|off'.
+
+  4.8  deadlock <argumen>
+       shell.c:833
+       Hanya string persis "fix" yang memakai mode pencegahan.
+       'deadlock fix' -> selesai; 'deadlock apa-saja' -> mode macet biasa.
+
+  4.9  kill: hanya thread yang aman
+       shell.c:656-668
+       TID shell dan idle tidak bisa dibunuh ("not safe to terminate").
+       Argumen non-angka -> "Invalid thread ID."
+
+  4.10 alloc: 0 ditolak
+       shell.c:691
+       'alloc 0' -> "Invalid size. Enter a positive decimal byte count."
+       Handle maksimal 16 (0..15); kelebihan -> handle table full.
+
+  4.11 Prompt berubah warna & simbol menurut user
+       shell.c:550-552
+       guest -> hijau, 'guest@quantumos:~$'
+       root  -> merah, 'root@quantumos:~#'
+       (perubahan visual, tidak ada di help)
+
+  4.12 Berkas bawaan RAMFS
+       src/fs.c:264-268
+       readme.txt  (owner root, mode 6/4) -> "Welcome to QuantumOS! ..."
+       secret.txt  (owner root, mode 6/0) -> hanya root yang bisa baca
+       Password root: toor (hardcoded di fs.c:49)
+
+
+--------------------------------------------------------------------------------
+5. TOMBOL & TRIK UI TERSEMBUNYI
+--------------------------------------------------------------------------------
+  Semua ini tidak muncul sebagai "perintah", tapi bikin demo lebih enak.
+
+  READLINE (console.c:523-572)
+    Kiri / Kanan          geser kursor
+    Home / End            awal / akhir baris
+    Backspace / Del       hapus karakter
+    Atas / Bawah          riwayat perintah (8 entri, HIST_N=8)
+    Enter                 eksekusi
+
+  SCROLL & SCROLLBACK (console.c:541-544, 123-129, 19, 201-215)
+    PageUp   / PageDown   geser layar 18 baris
+    Mouse wheel           geser layar 3 baris per klik
+    Buffer scrollback     menyimpan 128 baris terakhir (SCROLLBACK_LINES=128),
+                          jadi teks yang sudah lewat tetap bisa dilihat lagi
+    (page help akan bilang "Scroll with the mouse wheel or PageUp/PageDown")
+
+  HEADER vs FULL-SCREEN (console.c:247, 326-330, 233-247)
+    - Prompt biasa: baris < scroll_top adalah header/logo yang tidak ikut
+      scroll (console_set_header_end).
+    - 'clear' mengosongkan layar lalu MENGGAMBAR ULANG banner, jadi logo
+      tetap ada; buffer scrollback ikut di-reset.
+    - Halaman 'help'/'menu'/'?' memakai console_clear_page(): seluruh layar
+      dipakai dan scroll_top=0, sehingga banner lama hilang dari layar.
+
+  MOUSE
+    Kursor digambar sebagai karakter '>' (console.c:92), jadi terlihat
+    di VGA. Klik kiri dideteksi (mouse_click_pending), dipakai versi baru
+    untuk tombol basis. Di build ini mouse hanya untuk scroll.
+
+  SERIAL (make run-serial / run-vnc) - console.c:465-491
+    Tombol panah dikirim sebagai escape ANSI, dan sudah diterjemahkan:
+        ESC [ A/B/C/D   -> atas/bawah/kanan/kiri
+        ESC [ H / F     -> Home / End
+        ESC [ 5~ / 6~   -> PageUp / PageDown
+        ESC [ 3~        -> Delete
+        0x7F            -> Backspace
+        CR (0x0D)       -> Enter
+    Artinya riwayat perintah dan edit baris tetap jalan lewat serial,
+    asalkan terminal mengirim escape sequence (xterm, GNOME Terminal, dll).
+
+  LAIN-LAIN
+    - Layar boot (header + logo) tetap di atas; isi perintah memakai
+      area scroll di bawahnya (console_set_header_end).
+    - 'clear' membersihkan area isi, header tetap.
+    - Riwayat undo 16 langkah, tapi riwayat perintah hanya 8.
+
+
+--------------------------------------------------------------------------------
+6. SKENARIO DEMO CEPAT (urutan yang saya sudah uji)
+--------------------------------------------------------------------------------
+  convert 255 dec               4 basis sekaligus
+  convert 2A hex bin            1 hasil
+  convert 1010 binary 16        alias 'binary' + '16'
+  convert -42 dec hex           negatif
+  convert 0xFF hex bin          prefix 0x
+  convert                      STEP 1/2, coba 'back' dan '0'
+  help / ? / menu              menu yang sama
+  help 3 / help process        halaman kategori
+  touch a.txt
+  write a.txt halo
+  cat a.txt
+  ls
+  back                         sadar: ini meng-undo 'ls'
+  back                         baru meng-undo 'write'/'touch'
+  whoami
+  cat secret.txt               DITOLAK
+  su root toor
+  cat secret.txt               BERHASIL
+  ps ; sched
+  meminfo ; alloc 1000 ; free 0 ; memtest
+  semaphore
+  race                         +/- 20 detik
+  deadlock ; deadlock fix
+  demo                         tur penilaian 8/8 (paling lama)
+
+
+--------------------------------------------------------------------------------
+7. QUIRK / HAL YANG PERLU DIKETAHUI
+--------------------------------------------------------------------------------
+  a) Setiap perintah mencetak tabel bantuan kategorinya lebih dulu
+     (shell.c:573-574, command_category). Efeknya 'halt' pun menampilkan
+     tabel 02 SYSTEM sebelum "System halted." Ini desain, bukan crash.
+
+  b) 'back' meng-undo perintah terakhir apa pun, termasuk 'ls'/'ps'.
+     Untuk membatalkan aksi yang sebenarnya, sering perlu 'back' beberapa
+     kali. Tidak ada perintah untuk melihat isi antrean undo.
+
+  c) Restore layar setelah 'back' di mode serial bisa menghasilkan satu
+     baris dump panjang (karena seluruh buffer VGA ditulis ulang).
+     Kosmetik saja; tampilan VNC/VGA normal.
+
+  d) RAMFS sepenuhnya di RAM: semua berkas hilang setelah reboot/halt.
+
+  e) 'su' salah password -> "su: failed (wrong password)".
+     Tidak ada delay/lockout (model edukasi).
+
+  f) chmod menerima digit 0-7 (4=baca, 2=tulis, 1=execute) untuk owner
+     dan other; root selalu bypass pengecekan izin (fs.c:134).
+
+  g) Ada file nyasar src/shell.c.save di folder ini. Makefile memakai
+     wildcard src/*.c, jadi file .save TIDAK ikut dikompilasi (aman),
+     tapi sebaiknya dihapus/dipindah supaya tidak membingungkan.
+
+  h) Versi di ~/quantum-os berbeda: output convert ringkas
+     (BIN/OCT/DEC/HEX satu baris), tombol basis bisa diklik mouse,
+     dan tidak mencetak header kategori setiap perintah.
+
+  i) Logo "QUANTUM OS" sekarang memakai blok solid CP437 (0xDB) dengan
+     gradasi navy -> biru -> hitam, bukan karakter '#' lagi.
+     QUANTUM dan OS dipisah 3 kolom (wordmark total 74 kolom).
+     Gradasi sengaja dinaikkan brightness-nya supaya tidak tenggelam di
+     latar hitam: baris atas RGB 8/16/38, tengah 28/52/63, bawah 8/16/36.
+     Palet warna 1-6 dan 9 diprogram ulang di console.c (palette_init):
+     atribut 1-5 -> DAC 1-5, atribut 6 -> DAC 0x14, atribut 9 -> DAC 0x39.
+     Warna-warna itu tidak dipakai UI lain. Di mode serial, blok CP437
+     dicetak sebagai '#' supaya terminal tidak menerima byte mentah.
+     Preview: preview-logo.png (screenshot QEMU 720x400).
+
+
+--------------------------------------------------------------------------------
+8. PETA BUKTI DI SOURCE (kalau mau dicek sendiri)
+--------------------------------------------------------------------------------
+  src/shell.c
+    9        SHELL_UNDO_DEPTH = 16
+    92-116   undo_one_command(): fs/user/trace/alloc/free/unsupported
+    149-159  help_name(): nama & nomor kategori
+    294-310  command_category(): header kategori per perintah
+    354-359  alias basis (bin/binary/biner/2, dst)
+    362-389  parse_number(): prefix 0b/0o/0x, tanda +/-, batas 32-bit
+    422-451  ask_base(): STEP 2, 'back', '0' batal
+    471-540  convert_number(): STEP 1/2 dan output konversi
+    542-853  shell_run(): seluruh dispatch perintah
+    561      'back'
+    566      shortcut 1-7
+    588      help / menu / ?
+    839      demo tanpa argumen
+
+  src/console.c
+    19       SCROLLBACK_LINES = 128
+    92       kursor mouse '>'
+    123-129  mouse wheel scroll 3 baris
+    201-215  console_scroll_view(): lihat scrollback
+    233-247  banner() + console_set_header_end()
+    326-330  console_clear_page(): halaman help full-screen
+    /console_clear/  'clear' menggambar ulang banner
+    465-491  terjemahan escape ANSI (serial)
+    501-572  readline: edit + riwayat 8 entri
+    541-544  PageUp/PageDown 18 baris
+
+  src/fs.c
+    22       default user UID_GUEST
+    49       password root "toor"
+    134      root bypass izin
+    264-268  berkas awal readme.txt & secret.txt
+
+  src/demo.c
+    249-304  demo_all(): 8 poin tur penilaian
+    123-174  demo_semaphore(): producer-consumer 4 slot
+
+================================================================================
+9. BEDAH KATEGORI 3 - PROCESSES & CPU (THREAD & SCHEDULER)
+================================================================================
+  Catatan: QuantumOS TIDAK punya proses terpisah. Semua unit kerja adalah
+  thread kernel di satu address space. Jadi "Processes & CPU" sebenarnya
+  berarti "thread + penjadwalannya".
+
+  9.1  ISTILAH (biar nama fiturnya masuk akal)
+
+    Thread          unit kerja yang dijadwalkan CPU; punya stack 8 KiB
+    TID             nomor unik thread; 1 = shell, 2 = idle, sisanya dinamis
+    State           NEW, READY, RUNNING, WAITING, TERMINATED (+ UNUSED)
+    Scheduler       fungsi schedule() yang memilih thread berikutnya
+    Round Robin     semua thread siap dapat giliran bergiliran, tanpa prioritas
+    Preemptive      CPU direbut paksa oleh timer, bukan menunggu menyerah
+    Quantum         jatah satu giliran = 3 tick = 30 ms
+    Tick            satu detak timer PIT 100 Hz = 10 ms
+    PIT             chip timer (8253/8254) sumber interrupt tiap 10 ms
+    Context switch  simpan register+esp lama, muat esp baru (isr.S)
+    Runtime / CPU   jumlah tick thread benar-benar memakai CPU (kolom CPU)
+    Idle            thread menganggur yang hanya hlt sampai interrupt
+    Yield           menyerahkan CPU sukarela (thread_yield)
+    Block           berhenti menunggu (mutex/semaphore/sleep) -> WAITING
+    Trace           log yang dicetak setiap perubahan state thread
+
+    Alur state:
+
+                  thread_create()
+                        |
+                        v
+       NEW -------> READY -------> RUNNING -------> TERMINATED
+                     ^              |   |
+                     |              |   +--> WAITING (sleep/mutex/semaphore)
+                     +--------------+            |
+                                                 +--> READY (dibangunkan)
+
+    PENTING: NEW tidak pernah kelihatan di 'ps' (langsung jadi READY
+    sebelum thread_create kembali). TERMINATED tetap tampil sampai
+    slot-nya dipakai ulang.
+
+  9.2  ps - daftar thread
+
+    Output saat baru boot:
+
+      TID   NAME            STATE          CPU
+      ----  --------------  -------------  --------
+        1  shell           RUNNING        378
+        2  idle            READY          0
+      context switches: 0 | quantum: 3 tick (30 ms)
+
+    Arti kolom:
+      TID    nomor thread (1 shell, 2 idle)
+      NAME   nama maksimal 15 karakter
+      STATE  state saat ini; thread yang sedang jalan dicetak HIJAU
+      CPU    tick CPU yang sudah dipakai (bukan persen)
+             contoh: 378 = 3,78 detik CPU
+      context switches  total pergantian thread sejak boot
+      quantum           3 tick / 30 ms (konstanta)
+
+    Yang tidak ditampilkan: slot UNUSED, alamat stack, esp, mutex yang
+    ditunggu. 'ps' ringkas, bukan debug dump.
+
+    Setelah demo 'threads':
+
+        3  worker-A        TERMINATED     12
+        4  worker-B        TERMINATED     0
+
+    worker-A dapat 12 tick (busy_ticks 4 x 3 iterasi), worker-B 0
+    karena lebih banyak thread_sleep.
+
+  9.3  sched - konfigurasi penjadwal
+
+      Scheduler : Preemptive Round Robin
+      Quantum   : 3 tick (30 ms)
+      Timer     : PIT 100 Hz
+      Switches  : 0
+
+    - Preemptive: IRQ0 tiap 10 ms -> timer_tick() mengurangi 'slice';
+      saat habis (3 tick) langsung schedule() (thread.c:104-114).
+    - Round Robin: schedule() mencari READY berikutnya secara melingkar
+      dari posisi sekarang (thread.c:85-102).
+    - Quantum: kernel.h:24. PIT: interrupts.c:47-49 (divisor 1193182/100).
+    - Switches = ctx_switches, hanya naik saat benar-benar pindah thread.
+
+    QUIRK: 'Switches: 0' BUKAN berarti scheduler mati.
+    Saat hanya ada shell (RUNNING) + idle (READY), schedule() melewati
+    idle (slot 1), tidak ada kandidat lain, lalu kembali tanpa switch
+    (thread.c:89-95). Jadi "preemptive" baru terasa kalau ada minimal
+    1 thread READY selain idle. Itu sebabnya idle bisa CPU 0 terus
+    walau OS sudah jalan 7 detik: shell memonopoli CPU, idle hanya
+    jalan saat shell block/sleep (mis. demo deadlock).
+
+  9.4  threads - demo lifecycle (bukan demo scheduling)
+
+    Membuat 2 thread dengan beban berbeda:
+      worker-A : kerja CPU 4 tick x 3 iterasi (tidak pernah tidur)
+      worker-B : thread_sleep(5) = 50 ms x 3 iterasi
+
+    Transisi state yang terlihat (output asli):
+
+      [state] T3 worker-A: (baru) -> NEW
+      [state] T3 worker-A: NEW -> READY
+      [state] T4 worker-B: (baru) -> NEW
+      [state] T4 worker-B: NEW -> READY
+      [state] T1 shell: RUNNING -> WAITING
+      [state] T3 worker-A: READY -> RUNNING
+      [worker-A] CPU work, iteration 1
+      [state] T3 worker-A: RUNNING -> READY
+      [state] T4 worker-B: READY -> RUNNING
+      [worker-B] sleeping 50 ms, iteration 1
+      [state] T4 worker-B: RUNNING -> WAITING
+      ...
+      [state] T3 worker-A: RUNNING -> TERMINATED
+      [state] T1 shell: READY -> RUNNING
+
+    Yang terjadi:
+      1. Shell (T1) ikut WAITING karena sem_wait(&done) menunggu kedua
+         worker selesai (demo.c:30).
+      2. A dan B bergantian -> inilah Round Robin preemptive asli.
+      3. Worker B WAITING saat sleep, dibangunkan timer (thread.c:108-110).
+      4. Setelah selesai, TERMINATED dan tetap terlihat di 'ps'.
+
+    Hasil akhir:
+        3  worker-A        TERMINATED     12
+        4  worker-B        TERMINATED     0
+      context switches: 11 | quantum: 3 tick (30 ms)
+
+    Help bilang "thread scheduling example", tapi implementasinya lebih
+    tepat disebut demo lifecycle + state transition.
+
+  9.5  trace - log perubahan state
+
+    Format: [state] T<tid> <nama>: <lama> -> <baru>
+
+    - 'trace on'  nyalakan; TIDAK langsung mencetak apa pun sampai ada
+      thread yang berubah state.
+    - 'trace off' matikan.
+    - Nilainya global dan bertahan sampai reboot (tapi lihat 9.7 #2).
+
+    Tidak dicetak: perubahan pada idle (thread.c:29), thread yang state-nya
+    sama, dan transisi (baru) -> NEW kalau trace belum ON saat create.
+
+  9.6  kill <id> - hentikan thread
+
+    Bukan kill -9. Syarat ketat (thread.c:140-155):
+
+      Kondisi                          Hasil
+      -------------------------------  --------------------------------
+      TID tidak ada                    not found or not safe
+      TID bukan angka                  Invalid thread ID
+      TID 1 (shell)                    ditolak (loop mulai slot 2)
+      TID 2 (idle)                     ditolak (slot 1 dilewati)
+      thread RUNNING                   ditolak
+      thread TERMINATED                ditolak
+      thread READY                     BOLEH -> TERMINATED
+      WAITING karena sleep             BOLEH
+      WAITING karena mutex             BOLEH, dicabut dari antrean
+                                       (mutex_cancel_wait)
+      WAITING karena semaphore         ditolak (tidak cancellable)
+
+    Bukti nyata setelah 'deadlock':
+
+      TID   NAME            STATE          CPU
+        3  dl-1            WAITING        0
+        4  dl-2            WAITING        0
+
+      guest@quantumos:~$ kill 3
+      Thread terminated.
+      guest@quantumos:~$ kill 4
+      Thread terminated.
+      guest@quantumos:~$ ps
+        3  dl-1            TERMINATED     0
+        4  dl-2            TERMINATED     0
+
+    Yang gagal:
+      kill 1    -> Thread not found or not safe to terminate.
+      kill abc  -> Invalid thread ID.
+
+    'kill' adalah cara resmi bersih-bersih setelah demo deadlock; demo-nya
+    sendiri menyarankan ini, tapi tidak ada di halaman help:
+      [ .. ] use 'ps' to inspect WAITING threads; clean them with 'kill <tid>'.
+
+  9.7  FITUR TERSEMBUNYI KATEGORI 3 (tidak ada di help)
+
+    1. 'trace' tanpa argumen hanya menampilkan ON/OFF tanpa mengubah
+       apa pun (shell.c:641). Help cuma menulis 'trace on|off'.
+
+    2. 'threads' memaksa trace ON sementara lalu mengembalikan nilai
+       sebelumnya (demo.c:25,31). Walau 'trace off', log demo tetap muncul.
+
+    3. Idle tidak pernah di-trace (thread.c:29) dan tidak pernah
+       dijadwalkan selama ada thread lain yang siap (thread.c:89-91).
+
+    4. NEW mustahil terlihat di 'ps': langsung jadi READY dalam
+       thread_create().
+
+    5. TERMINATED tetap tampil di 'ps'; slot baru didaur ulang saat
+       thread_create() berikutnya, dan stack lamanya baru di-kfree saat
+       itu (thread.c:55-56). Terbukti lewat meminfo:
+           sebelum threads : Used 8384 B
+           setelah threads : Used 24800 B  (+2 stack @ ~8 KiB)
+           threads lagi    : Allocations 7, Frees 2
+
+    6. Maksimal 14 thread bersamaan, bukan 16: slot 0 = shell, slot 1 =
+       idle (MAX_THREADS 16). Masing-masing stack 8 KiB dari heap 512 KB.
+
+    7. 'kill' hanya menyentuh slot >= 2 dan tidak bisa membunuh thread
+       RUNNING, termasuk dirinya sendiri.
+
+    8. 'deadlock' otomatis membersihkan sisa dl-* dari demo sebelumnya
+       (demo.c:101-104); makanya TID bisa melompat (3,4 lalu 5,6).
+
+    9. ctx_switches tidak bertambah saat idle dilewati -> 'Switches: 0'
+       di kondisi normal.
+
+   10. readline memanggil thread_yield() (console.c:528 -> thread.c:116),
+       jadi thread lain tetap bisa jalan saat kamu sedang mengetik.
+
+   11. Kolom CPU = tick, bukan persen, dan hanya bertambah untuk thread
+       'current' (thread.c:112).
+
+   12. Halaman help 3 dicetak ulang sebelum tiap perintah lewat
+       command_category() (shell.c:297-299).
+
+  9.8  JEBAKAN / SALAH PAHAM UMUM
+
+    - "Switches 0 berarti scheduler rusak."
+      Bukan; tidak ada pesaing READY selain idle yang dilewati.
+    - "Idle itu proses."
+      Bukan, cuma thread yang menjalankan hlt.
+    - "kill 5 gagal berarti kill rusak."
+      Cek TID di 'ps'; TID lama yang TERMINATED akan dipakai ulang.
+    - "threads menguji quantum."
+      Yang diuji lifecycle/state; quantum hanya terlihat sebagai efek.
+    - "ps menampilkan semua thread."
+      Slot UNUSED disembunyikan; NEW tak pernah terlihat.
+    - "kill 1 bisa mematikan shell."
+      Tidak; shell dan idle dikecualikan secara struktural.
+
+  9.9  SKENARIO PRAKTIK (sudah diuji)
+
+      ps                  TID 1 shell RUNNING, TID 2 idle READY, switches 0
+      sched               quantum 3 tick = 30 ms, PIT 100 Hz
+      trace               OFF (tanpa mengubah)
+      threads             lihat NEW/READY/RUNNING/WAITING/TERMINATED
+      ps                  worker-A/B TERMINATED, CPU 12 vs 0, switches naik
+      meminfo             Used naik ~16 KiB (2 stack)
+      deadlock            dua thread WAITING + pesan circular wait
+      ps                  dl-1/dl-2 WAITING
+      kill <tid dl-1>     TERMINATED
+      kill <tid dl-2>     TERMINATED
+      ps                  bersih
+
+  9.10 BUKTI DI SOURCE
+
+      src/thread.c
+        19-22    nama-nama state
+        28-32    set_state + filter trace idle
+        42-48    shell = slot 0, idle = slot 1
+        50-77    thread_create: stack 8 KiB, NEW->READY, reuse slot
+        85-102   Round Robin, skip idle, hitung ctx_switches
+        104-114  timer_tick: quantum, runtime, wake sleep
+        140-155  aturan thread_kill
+        157-181  format ps
+      src/isr.S
+        75-90    switch_context (simpan/muat esp)
+      src/interrupts.c
+        41-49    PIC + PIT 100 Hz
+      src/demo.c
+        12-35    demo threads
+        76-121   demo deadlock
+      src/sync.c
+        26-73    mutex: block, wake, cancel wait
+        98-121   deteksi circular wait
+
+
+--------------------------------------------------------------------------------
+10. BEDAH KATEGORI 7 - RACE CONDITION & SEMAPHORE
+--------------------------------------------------------------------------------
+
+  10.1 PETA CEPAT
+
+      race       demo_race()      -> demo.c:55-67, worker demo.c:43-53
+      semaphore  demo_semaphore() -> demo.c:153-171, worker demo.c:132-151
+      mutex      sync.c:26-73
+      semaphore  sync.c:75-96
+      Keduanya berjalan sebagai thread kernel, dijadwalkan Round Robin
+      preemptive (quantum 3 tick = 30 ms), satu CPU.
+
+  10.2 RACE: KENAPA HASILNYA BISA HILANG
+
+      Inti worker (demo.c:43-53), disederhanakan:
+
+        for (i = 0; i < 1000000; i++) {
+            tmp = shared;              /* 1. baca   */
+            for (d = 0; d < 20; d++);  /* 2. jeda   */
+            shared = tmp + 1;          /* 3. tulis  */
+        }
+
+      Operasi ++ tidak atomik: terdiri dari baca, tambah, tulis.
+      Di antara (1) dan (3) timer bisa mem-preempt thread.
+      Timeline kerugian (shared awalnya 0):
+
+        waktu  race-1                    race-2               shared
+        t0     tmp = 0                                          0
+        t1     [preempt di tengah jeda]  jalan 1 quantum       1000000
+        t2     shared = tmp+1 = 1                               1
+        t3     lanjut loop, baca 1, ...                         ...
+
+      Satu switch yang jatuh di jendela baca->tulis membuang
+      SELURUH kemajuan thread lain selama quantum itu (ratusan
+      ribu increment), bukan cuma satu. Karena jeda 20 iterasi
+      ada di dalam jendela, peluang switch jatuh di situ besar.
+
+      Hasil uji QEMU (build ini):
+        [RACE] result=1000000 expected=2000000 switches=7
+               -> RACE CONDITION
+      Artinya sekitar 1.000.000 update hilang. Angka persisnya
+      tidak perlu dihafal; yang penting result < expected.
+
+      Catatan: 'volatile' hanya mencegah optimasi compiler, TIDAK
+      membuat baca-tulis atomik. Di x86 int 32-bit tidak robek
+      (torn), jadi yang hilang adalah update, bukan nilai campuran.
+
+  10.3 MUTEX: KENAPA LOCK JADI KONSISTEN
+
+      Worker yang sama, tapi baca-jeda-tulis dibungkus:
+
+        mutex_lock(&cmu);
+        tmp = shared; ... ; shared = tmp + 1;
+        mutex_unlock(&cmu);
+
+      mutex_lock (sync.c:26-41):
+        - kalau m->owner == current -> langsung return (re-entrant,
+          tapi tidak menghitung; lihat quirk 10.5)
+        - selama m->locked: catat wait_mutex, dorong ke antrean FIFO,
+          thread_block() -> state WAITING
+        - setelah bangun, ulangi cek; kalau bebas, ambil lock
+
+      mutex_unlock (sync.c:62-73):
+        - hanya owner yang boleh unlock
+        - locked=0, owner=0
+        - bangunkan satu waiter (wq_pop -> thread_wake -> READY)
+
+      Poin penting: mutex TIDAK mematikan preemption. Timer tetap
+      bisa mem-preempt thread yang sedang memegang lock. Yang dicegah
+      adalah thread lain MASUK ke critical section yang sama; dia
+      berhenti di mutex_lock. Jadi tidak ada dua pembaca/penulis
+      bersamaan, dan tidak ada update yang ditimpa nilai basi.
+
+      Hasil uji:
+        [LOCK] result=2000000 expected=2000000 switches=17
+               -> CONSISTENT
+      Switches naik 7 -> 17 karena ada block/wake-up tambahan:
+      itu harga mutex.
+
+  10.4 SEMAPHORE: PRODUCER-CONSUMER 4 SLOT
+
+      Semaphore = penghitung token, bukan pengunci kepemilikan.
+      sync.c:75-96:
+        sem_init(s,n)  count=n
+        sem_wait(s)    count>0 ? count-- : (masuk antrean, WAITING)
+        sem_post(s)    ada waiter ? bangunkan satu : count++
+
+      Perhatikan: saat ada waiter, sem_post TIDAK menambah count;
+      token langsung diserahkan ke waiter. Karena itu tidak ada
+      "lost wakeup" dan count tidak pernah negatif.
+
+      demo_semaphore (demo.c:153-171) menyiapkan:
+        sem_slots = 4   (slot kosong)
+        sem_items = 0   (barang siap)
+        sem_done  = 0   (join)
+        mutex buffer-lock melindungi sem_in/sem_out dan kprintf
+
+      Producer (6 item):
+        sem_wait(sem_slots)  -> butuh slot kosong
+        lock; tulis buf[in]; in=(in+1)%4; unlock
+        sem_post(sem_items)  -> beri tahu ada barang
+        thread_sleep(3)
+
+      Consumer (6 item):
+        sem_wait(sem_items)  -> butuh barang
+        lock; ambil buf[out]; out=(out+1)%4; unlock
+        sem_post(sem_slots)  -> kembalikan slot
+        thread_sleep(5)
+
+      Karena consumer tidur lebih lama (5 vs 3 tick), producer
+      menang cepat: buffer terisi sampai 4, lalu producer BERHENTI
+      di sem_wait(sem_slots) sampai consumer mengosongkan satu slot.
+      Itu bukti semaphore yang "mengatur laju" (pacing).
+
+      Output nyata QEMU:
+        [producer] produced item 1 into slot 0
+        [consumer] consumed item 1 from slot 0
+        [producer] produced item 2 into slot 1
+        [producer] produced item 3 into slot 2
+        [consumer] consumed item 2 from slot 1
+        [producer] produced item 4 into slot 3
+        [producer] produced item 5 into slot 0
+        [consumer] consumed item 3 from slot 2
+        [producer] produced item 6 into slot 1
+        [consumer] consumed item 4 from slot 3
+        [consumer] consumed item 5 from slot 0
+        [consumer] consumed item 6 from slot 1
+        [ OK ] all items produced and consumed; semaphores paced the buffer.
+
+      Tanpa semaphore:
+        - producer bisa menulis > 4 item dan menimpa slot yang belum
+          dibaca (data hilang),
+        - consumer bisa membaca slot kosong (item sampah),
+        - in/out bisa bertabrakan.
+      Mutex saja tidak cukup: mutex menjaga buffer tetap konsisten,
+      semaphore menjaga URUTAN dan KETERSEDIAAN.
+
+  10.5 QUIRK
+
+      - Header "07 DEMONSTRATIONS" dicetak dulu setiap perintah
+        (command_category di shell.c), jadi terlihat seperti banner
+        nyasar. Itu memang desain.
+      - demo_race() lulus hanya kalau race TERLIHAT dan lock
+        konsisten: return (!unsafe && safe). Kalau mesin kebetulan
+        tidak menunjukkan race, demo dianggap gagal.
+      - Kedua demo sinkron: shell memanggil sem_wait(&done) dan
+        ikut WAITING, jadi prompt tidak kembali sampai worker
+        selesai. Karena itu 'kill' tidak bisa dipakai di tengah demo.
+      - Thread yang tertahan di sem_wait TIDAK bisa di-kill:
+        thread_kill hanya menerima WAITING yang sleeping=1 atau
+        punya wait_mutex. Semaphore waiter tidak punya keduanya.
+      - thread_sleep(3/5) di demo bukan hiasan: tanpa itu
+        interleaving bisa terlalu rapat dan output membingungkan.
+      - mutex_lock mengizinkan lock bersarang (owner==current
+        langsung return), tetapi unlock tetap melepas sekali;
+        lock bersarang bisa melepas terlalu cepat. Demo tidak
+        memakainya bersarang.
+      - Tidak ada timeout/priority inheritance; sem_wait bisa
+        menunggu selamanya kalau producer mati.
+
+  10.6 BUKTI SOURCE
+
+      src/demo.c
+        43-53    race_worker: baca - jeda - tulis
+        55-67    race_once + cetak RACE/LOCK
+        132-151  producer/consumer
+        153-171  demo_semaphore: init 4/0, join
+      src/sync.c
+        7-16     antrean FIFO
+        26-41    mutex_lock (block, FIFO)
+        43-60    mutex_cancel_wait
+        62-73    mutex_unlock (wake satu)
+        75-96    sem_init/wait/post
+      src/thread.c
+        104-114  timer_tick: quantum + wake sleep
+        125-131  thread_sleep
+
+================================================================================
+  Selesai. File ini dibuat otomatis dari hasil audit + uji QEMU.
+  Bagian 1-8: audit umum, run VNC, convert, perintah resmi & tersembunyi.
+  Bagian 9  : bedah khusus kategori 3 (thread & scheduler).
+  Bagian 10 : bedah kategori 7 (race condition & semaphore).
+  Makefile: target 'run' sudah memakai zoom-to-fit; ada target 'run-full'.
+  Target 'run-vnc' belum dipasang; snippet-nya ada di bagian 1.3.
+================================================================================

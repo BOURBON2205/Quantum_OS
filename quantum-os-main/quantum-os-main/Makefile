@@ -16,7 +16,7 @@ OBJ     = $(patsubst src/%.c,build/%.o,$(SRC_C)) \
           $(patsubst src/%.S,build/%.o,$(SRC_S))
 KERNEL  = build/quantum.elf
 
-.PHONY: all run run-serial iso run-iso debug clean info
+.PHONY: all run run-full run-serial iso run-iso debug clean info
 
 all: $(KERNEL)
 
@@ -38,8 +38,14 @@ build:
 	mkdir -p build
 
 # Run with a QEMU window and serial output.
+# zoom-to-fit=on: layar VGA ikut membesar saat jendela di-maximize
+# (View > Zoom To Fit di menu juga bisa). Ctrl+Alt+F = fullscreen.
 run: $(KERNEL)
-	qemu-system-i386 -kernel $(KERNEL) -m 64M -serial stdio
+	qemu-system-i386 -kernel $(KERNEL) -m 64M -serial stdio -display gtk,zoom-to-fit=on
+
+# Fullscreen untuk presentasi (keluar: Ctrl+Alt+F).
+run-full: $(KERNEL)
+	qemu-system-i386 -kernel $(KERNEL) -m 64M -serial stdio -display gtk,zoom-to-fit=on,full-screen=on
 
 # Run without a graphical window.
 run-serial: $(KERNEL)

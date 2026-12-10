@@ -115,16 +115,37 @@ static void undo_one_command(void) {
         ui_error("Screen restored, but the command effect could not be undone.");
 }
 
+/* Logo wordmark: blok solid (CP437 0xDB) dengan gradasi navy -> biru -> hitam.
+ * Warna 1-6 dan 9 diprogram khusus di console.c (palette_init). */
+static void draw_quantumos(void) {
+    static const char font[8][7][8] = {
+        { ".#####.", "##...##", "##...##", "##...##", "##.#.##", "##..###", ".######" }, /* Q */
+        { "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", ".#####." }, /* U */
+        { "..###..", ".##.##.", "##...##", "##...##", "#######", "##...##", "##...##" }, /* A */
+        { "##...##", "###..##", "####.##", "##.####", "##..###", "##...##", "##...##" }, /* N */
+        { "#######", "...#...", "...#...", "...#...", "...#...", "...#...", "...#..." }, /* T */
+        { "##...##", "###.###", "#######", "##.#.##", "##...##", "##...##", "##...##" }, /* M */
+        { ".#####.", "##...##", "##...##", "##...##", "##...##", "##...##", ".#####." }, /* O */
+        { ".######", "##.....", "##.....", ".#####.", ".....##", ".....##", "######." }, /* S */
+    };
+    static const u8 letters[9] = { 0, 1, 2, 3, 4, 1, 5, 6, 7 };
+    static const u8 grad[7] = { 1, 2, 3, 4, 5, 6, 9 };
+    for (int row = 0; row < 7; row++) {
+        console_color(grad[row]);
+        kputs("   ");
+        for (int letter = 0; letter < 9; letter++) {
+            for (int col = 0; col < 7; col++)
+                kputc(font[letters[letter]][row][col] == '#' ? (char)0xDB : ' ');
+            if (letter < 8) kputc(' ');
+            if (letter == 6) { kputc(' '); kputc(' '); kputc(' '); }  /* jarak QUANTUM | OS */
+        }
+        kputc('\n');
+    }
+}
+
 void banner(void) {
-    console_color(11);
     kputs("\n");
-    kputs("    ###  #   #  ###  #   # ##### #   # #   #        ###   ####\n");
-    kputs("   #   # #   # #   # ##  #   #   #   # ## ##       #   # #    \n");
-    kputs("   #   # #   # #   # ##  #   #   #   # ## ##       #   # #    \n");
-    kputs("   #   # #   # ##### # # #   #   #   # # # #       #   #  ### \n");
-    kputs("   # # # #   # #   # #  ##   #   #   # #   #       #   #     #\n");
-    kputs("   #  ## #   # #   # #  ##   #   #   # #   #       #   #     #\n");
-    kputs("    ####  ###  #   # #   #   #    ###  #   #        ###  #### \n");
+    draw_quantumos();
     console_color(7);
     kputs("  Operating System  v1.0  |  32-bit educational system\n");
     console_color(8);
