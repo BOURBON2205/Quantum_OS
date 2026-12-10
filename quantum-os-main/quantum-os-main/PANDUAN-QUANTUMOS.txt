@@ -3,7 +3,7 @@
 ================================================================================
   Proyek   : ~/Quantum_OS/quantum-os-main/quantum-os-main
   Build    : QuantumOS v1.0 (edukatif, i386 protected mode, 32-bit)
-  Metode   : hasil audit src/shell.c (854 baris) + uji langsung di QEMU
+  Metode   : hasil audit src/shell.c (875 baris) + uji langsung di QEMU
   Catatan  : ini build LAMA/verbose. Versi di ~/quantum-os lebih baru
              (converter jadi alur utama, output ringkas, ada tombol klik).
 ================================================================================
@@ -109,6 +109,21 @@
      terlihat "kotak-kotak". Itu normal untuk text mode VGA. Kalau ingin
      tajam di resolusi besar, OS harus pindah ke mode grafis dan
      menggambar font sendiri (perubahan besar di console.c).
+
+1.5  TARGET MAKEFILE LAIN (tidak muncul di help OS)
+     make info       ringkasan target dan nama output
+     make debug      QEMU berhenti menunggu GDB di port 1234 (-s -S)
+                     contoh: gdb build/quantum.elf
+                            (gdb) target remote :1234
+                            (gdb) c
+     make iso        bikin build/quantum.iso (butuh grub-mkrescue
+                     + xorriso; kalau belum ada: "command not found")
+     make run-iso    boot dari ISO (jalankan 'make iso' dulu)
+     make clean      hapus seluruh folder build/
+     make run-full   langsung fullscreen (dibahas di 1.4)
+
+     Catatan: 'make debug' butuh gdb terpasang; kernel belum punya
+     simbol debug khusus, tapi peta fungsi tetap bisa dibaca.
 
 
 --------------------------------------------------------------------------------
@@ -245,12 +260,12 @@
 4. PERINTAH TERSEMBUNYI / TIDAK DITAMPILKAN DI HELP
 --------------------------------------------------------------------------------
   4.1  menu, ?  (alias 'help')
-       shell.c:588   if (!strcmp(c,"help") || !strcmp(c,"menu") || !strcmp(c,"?"))
+       shell.c:609   if (!strcmp(c,"help") || !strcmp(c,"menu") || !strcmp(c,"?"))
        Ketiganya membuka HELP / COMMAND MENU yang sama.
        Hanya 'help' yang disebut di teks; 'menu' dan '?' tidak.
 
   4.2  help <nomor>  dan  help <nama kategori>
-       shell.c:149-159 (help_name)
+       shell.c:170-180 (help_name)
        "help 1" .. "help 7" membuka halaman kategori.
        Nama kategori juga diterima:
             help calculator | system | process | memory
@@ -259,12 +274,12 @@
        'help 99' -> "Unknown section. Enter a number from 1 to 7."
 
   4.3  Angka 1-7 saja di prompt
-       shell.c:566
+       shell.c:587
        Ketik '1' lalu Enter = membuka halaman help kategori 1.
        Ini shortcut halaman, BUKAN menjalankan perintah kategori.
 
   4.4  back  (UNDO, 16 langkah) - paling berguna & paling sering salah paham
-       shell.c:561, shell.c:92-116, SHELL_UNDO_DEPTH=16
+       shell.c:612, shell.c:92-116, SHELL_UNDO_DEPTH=16
        'back' membatalkan PERINTAH TERAKHIR, bukan perintah bermakna terakhir.
        Efek yang bisa dibatalkan:
             - filesystem : touch / write / append / rm / chmod
@@ -281,6 +296,10 @@
             ls          <- ini perintah terakhir
             back        <- membatalkan 'ls' (tidak terlihat efeknya)
             back        <- baru sekarang z.txt benar-benar dihapus
+
+       Perintah yang GAGAL (mis. 'write' tanpa izin) juga mengisi
+       antrean undo, jadi kadang perlu beberapa 'back' sebelum efek
+       nyata benar-benar dibatalkan.
        Saat undo, layar direstore ke tampilan sebelumnya
        (console_restore_undo_state()). Di mode serial, restore ini bisa
        mencetak satu baris panjang berisi dump layar (kosmetik).
@@ -293,12 +312,12 @@
        Semua ini tidak dijelaskan di teks help.
 
   4.6  demo  tanpa argumen
-       shell.c:839
+       shell.c:860
        'demo' saja = 'demo all' (8 poin). Help hanya menulis 'demo all'.
        'demo <apa pun>' juga menjalankan demo_all(), argumennya diabaikan.
 
   4.7  trace  tanpa argumen
-       shell.c:641
+       shell.c:662
        'trace' saja hanya menampilkan status ON/OFF tanpa mengubahnya.
        Help hanya menyebut 'trace on|off'.
 
@@ -308,26 +327,51 @@
        'deadlock fix' -> selesai; 'deadlock apa-saja' -> mode macet biasa.
 
   4.9  kill: hanya thread yang aman
-       shell.c:656-668
+       shell.c:677-689
        TID shell dan idle tidak bisa dibunuh ("not safe to terminate").
        Argumen non-angka -> "Invalid thread ID."
 
   4.10 alloc: 0 ditolak
-       shell.c:691
+       shell.c:705-713
        'alloc 0' -> "Invalid size. Enter a positive decimal byte count."
        Handle maksimal 16 (0..15); kelebihan -> handle table full.
 
   4.11 Prompt berubah warna & simbol menurut user
-       shell.c:550-552
+       shell.c:571-573
        guest -> hijau, 'guest@quantumos:~$'
        root  -> merah, 'root@quantumos:~#'
        (perubahan visual, tidak ada di help)
 
   4.12 Berkas bawaan RAMFS
-       src/fs.c:264-268
+       src/fs.c:260-271
        readme.txt  (owner root, mode 6/4) -> "Welcome to QuantumOS! ..."
        secret.txt  (owner root, mode 6/0) -> hanya root yang bisa baca
        Password root: toor (hardcoded di fs.c:49)
+
+  4.13 Batasan nama & jumlah berkas (tidak ada di help)
+       RAMFS itu datar (tanpa folder). Nama berkas:
+         - maksimal 23 karakter (24 termasuk penutup NUL)
+         - tanpa spasi / karakter kontrol / '/' / '\' / ':'
+         - peka huruf besar-kecil: 'A.txt' beda dengan 'a.txt'
+       Maksimal 32 berkas total (termasuk readme.txt & secret.txt).
+       Berkas ke-33 -> "Error: file table is full".
+       Nama 24 karakter, 'touch a/b', 'touch a:b' -> "invalid name".
+       Hasil uji lengkap: bagian 11.10.
+
+  4.14 'su root' selalu minta password
+       'su root' tanpa password GAGAL ("wrong password"), bahkan kalau
+       sudah root. Password persis "toor" (huruf kecil).
+       'su guest' tanpa password; argumen tambahan diabaikan
+       ('su guest extra' tetap sukses). Detail: bagian 11.11.
+
+  4.15 Perintah peka huruf & tidak ada operator shell
+       'LS', 'Cat', 'HALT' -> Unknown command.
+       Tidak ada ';' '|' '>' '&' maupun wildcard '*'.
+       'echo a ; echo b' mencetak "a ; echo b" (satu perintah, bukan dua).
+       Tanda kutip ikut tercetak; tidak ada quoting.
+       Teks setelah nama berkas di write/append memakai sisa baris,
+       jadi spasi ganda di tengah teks tetap dipertahankan.
+       Detail: bagian 11.10 dan 11.12.
 
 
 --------------------------------------------------------------------------------
@@ -335,21 +379,21 @@
 --------------------------------------------------------------------------------
   Semua ini tidak muncul sebagai "perintah", tapi bikin demo lebih enak.
 
-  READLINE (console.c:523-572)
+  READLINE (console.c:549-598)
     Kiri / Kanan          geser kursor
     Home / End            awal / akhir baris
     Backspace / Del       hapus karakter
     Atas / Bawah          riwayat perintah (8 entri, HIST_N=8)
     Enter                 eksekusi
 
-  SCROLL & SCROLLBACK (console.c:541-544, 123-129, 19, 201-215)
+  SCROLL & SCROLLBACK (console.c:567-570, 150-151, 19, 224-238)
     PageUp   / PageDown   geser layar 18 baris
     Mouse wheel           geser layar 3 baris per klik
     Buffer scrollback     menyimpan 128 baris terakhir (SCROLLBACK_LINES=128),
                           jadi teks yang sudah lewat tetap bisa dilihat lagi
     (page help akan bilang "Scroll with the mouse wheel or PageUp/PageDown")
 
-  HEADER vs FULL-SCREEN (console.c:247, 326-330, 233-247)
+  HEADER vs FULL-SCREEN (console.c:270, 349-357, 383-391)
     - Prompt biasa: baris < scroll_top adalah header/logo yang tidak ikut
       scroll (console_set_header_end).
     - 'clear' mengosongkan layar lalu MENGGAMBAR ULANG banner, jadi logo
@@ -358,11 +402,11 @@
       dipakai dan scroll_top=0, sehingga banner lama hilang dari layar.
 
   MOUSE
-    Kursor digambar sebagai karakter '>' (console.c:92), jadi terlihat
-    di VGA. Klik kiri dideteksi (mouse_click_pending), dipakai versi baru
-    untuk tombol basis. Di build ini mouse hanya untuk scroll.
+    Kursor digambar sebagai karakter '>' (console.c:109-117), jadi terlihat
+    di VGA. Klik kiri tetap dideteksi (mouse_click_pending), tetapi
+    TIDAK ada pemakainya di build ini; mouse hanya untuk scroll.
 
-  SERIAL (make run-serial / run-vnc) - console.c:465-491
+  SERIAL (make run-serial / run-vnc) - console.c:490-517
     Tombol panah dikirim sebagai escape ANSI, dan sudah diterjemahkan:
         ESC [ A/B/C/D   -> atas/bawah/kanan/kiri
         ESC [ H / F     -> Home / End
@@ -401,19 +445,27 @@
   cat secret.txt               DITOLAK
   su root toor
   cat secret.txt               BERHASIL
-  ps ; sched
-  meminfo ; alloc 1000 ; free 0 ; memtest
+  ps
+  sched
+  meminfo
+  alloc 1000
+  free 0                       (pakai handle yang dicetak 'alloc')
+  memtest
   semaphore
   race                         +/- 20 detik
   deadlock ; deadlock fix
   demo                         tur penilaian 8/8 (paling lama)
+
+  Catatan: tulis SATU perintah per baris. Shell ini tidak mengenal ';',
+  '|', atau '&&', jadi 'ps ; sched' hanya menjalankan 'ps' (argumen
+  sisanya diabaikan).
 
 
 --------------------------------------------------------------------------------
 7. QUIRK / HAL YANG PERLU DIKETAHUI
 --------------------------------------------------------------------------------
   a) Setiap perintah mencetak tabel bantuan kategorinya lebih dulu
-     (shell.c:573-574, command_category). Efeknya 'halt' pun menampilkan
+     (shell.c:594-595, command_category). Efeknya 'halt' pun menampilkan
      tabel 02 SYSTEM sebelum "System halted." Ini desain, bukan crash.
 
   b) 'back' meng-undo perintah terakhir apa pun, termasuk 'ls'/'ps'.
@@ -429,8 +481,11 @@
   e) 'su' salah password -> "su: failed (wrong password)".
      Tidak ada delay/lockout (model edukasi).
 
-  f) chmod menerima digit 0-7 (4=baca, 2=tulis, 1=execute) untuk owner
-     dan other; root selalu bypass pengecekan izin (fs.c:134).
+  f) chmod memakai 2 digit "OW": O = owner, W = other (BUKAN write).
+     Tiap digit 0-7 = 4 baca + 2 tulis + 1 execute. Bit execute
+     diterima tapi TIDAK PERNAH dicek dan tidak tampil di 'ls',
+     jadi angka 1 tidak berefek. root selalu bypass pengecekan izin
+     (fs.c:132-137). Bedah lengkap + tabel semua nilai: bagian 11.
 
   g) Ada file nyasar src/shell.c.save di folder ini. Makefile memakai
      wildcard src/*.c, jadi file .save TIDAK ikut dikompilasi (aman),
@@ -455,42 +510,58 @@
 --------------------------------------------------------------------------------
 8. PETA BUKTI DI SOURCE (kalau mau dicek sendiri)
 --------------------------------------------------------------------------------
-  src/shell.c
+  src/shell.c (875 baris)
     9        SHELL_UNDO_DEPTH = 16
     92-116   undo_one_command(): fs/user/trace/alloc/free/unsupported
-    149-159  help_name(): nama & nomor kategori
-    294-310  command_category(): header kategori per perintah
-    354-359  alias basis (bin/binary/biner/2, dst)
-    362-389  parse_number(): prefix 0b/0o/0x, tanda +/-, batas 32-bit
-    422-451  ask_base(): STEP 2, 'back', '0' batal
-    471-540  convert_number(): STEP 1/2 dan output konversi
-    542-853  shell_run(): seluruh dispatch perintah
-    561      'back'
-    566      shortcut 1-7
-    588      help / menu / ?
-    839      demo tanpa argumen
+    120-144  draw_quantumos(): wordmark blok + gradasi
+    146-168  banner(): logo + menu utama
+    170-180  help_name(): nama & nomor kategori
+    314-331  command_category(): header kategori per perintah
+    375-381  number_base(): alias basis (bin/binary/biner/2, dst)
+    383-410  parse_number(): prefix 0b/0o/0x, tanda +/-, batas 32-bit
+    443-472  ask_base(): STEP 2, 'back', '0' batal
+    492-561  convert_number(): STEP 1/2 dan output konversi
+    563-873  shell_run(): seluruh dispatch perintah
+    571-573  prompt guest/root
+    587      shortcut angka 1-7
+    609      help / menu / ?
+    612      'back'
+    830-843  dispatch 'chmod'
+    860      demo tanpa argumen
 
-  src/console.c
+  src/console.c (599 baris)
     19       SCROLLBACK_LINES = 128
-    92       kursor mouse '>'
-    123-129  mouse wheel scroll 3 baris
-    201-215  console_scroll_view(): lihat scrollback
-    233-247  banner() + console_set_header_end()
-    326-330  console_clear_page(): halaman help full-screen
-    /console_clear/  'clear' menggambar ulang banner
-    465-491  terjemahan escape ANSI (serial)
-    501-572  readline: edit + riwayat 8 entri
-    541-544  PageUp/PageDown 18 baris
+    58-78    palette_init(): warna 1-6 & 9 untuk gradasi logo
+    109-117  mouse_draw(): kursor '>'
+    150-151  mouse wheel scroll 3 baris
+    224-238  console_scroll_view(): lihat scrollback
+    270      console_set_header_end()
+    349-357  console_clear_page(): halaman help full-screen
+    383-391  console_clear(): 'clear' menggambar ulang banner
+    405-411  kputc(): blok CP437 tidak dikirim mentah ke serial
+    490-517  terjemahan escape ANSI (serial)
+    549-598  readline: edit + riwayat 8 entri
+    567-570  PageUp/PageDown 18 baris
 
-  src/fs.c
+  src/fs.c (271 baris)
+    7        MAX_FILES = 32
     22       default user UID_GUEST
     49       password root "toor"
-    134      root bypass izin
-    264-268  berkas awal readme.txt & secret.txt
+    132-137  allowed(): root bypass + pilih owner/other
+    139-152  aturan nama berkas
+    154-161  fs_create(): mode default owner 6 / other 4
+    163-185  fs_write(): cek P_W
+    187-194  fs_read(): cek P_R
+    196-206  fs_delete(): cek P_W
+    208-218  fs_chmod(): owner/root, nilai 0-7
+    260-271  berkas awal readme.txt & secret.txt
+
+  src/kernel.h
+    197-198  P_R = 4, P_W = 2 (tidak ada P_X)
 
   src/demo.c
     249-304  demo_all(): 8 poin tur penilaian
-    123-174  demo_semaphore(): producer-consumer 4 slot
+    162-177  demo_semaphore(): producer-consumer 4 slot
 
 ================================================================================
 9. BEDAH KATEGORI 3 - PROCESSES & CPU (THREAD & SCHEDULER)
@@ -677,7 +748,7 @@
   9.7  FITUR TERSEMBUNYI KATEGORI 3 (tidak ada di help)
 
     1. 'trace' tanpa argumen hanya menampilkan ON/OFF tanpa mengubah
-       apa pun (shell.c:641). Help cuma menulis 'trace on|off'.
+       apa pun (shell.c:662). Help cuma menulis 'trace on|off'.
 
     2. 'threads' memaksa trace ON sementara lalu mengembalikan nilai
        sebelumnya (demo.c:25,31). Walau 'trace off', log demo tetap muncul.
@@ -935,7 +1006,7 @@
         43-53    race_worker: baca - jeda - tulis
         55-67    race_once + cetak RACE/LOCK
         132-151  producer/consumer
-        153-171  demo_semaphore: init 4/0, join
+        162-177  demo_semaphore: init 4/0, join
       src/sync.c
         7-16     antrean FIFO
         26-41    mutex_lock (block, FIFO)
@@ -947,10 +1018,274 @@
         125-131  thread_sleep
 
 ================================================================================
+11. BEDAH IZIN FILE: chmod 64 DAN ATURAN RAMFS
+================================================================================
+  Bagian ini menjawab "chmod 64 itu apa", semua kombinasi digit lain,
+  dan aturan berkas yang tidak tertulis di help. Contoh di bawah sudah
+  diuji langsung di QEMU pada build ini.
+
+  11.0 RINGKAS
+
+    chmod 64 file  ->  owner boleh baca+tulis (6), user lain hanya
+                       boleh baca (4). Angka pertama = owner, angka
+                       kedua = other. Bukan "64" desimal dan bukan
+                       octal Unix 644.
+
+  11.1  ARTINYA chmod 64
+
+    Format: chmod <OW> <file>
+            O = digit untuk OWNER (pemilik berkas)
+            W = digit untuk OTHER (semua user selain pemilik)
+
+    PENTING: huruf W di sini BUKAN "write". W = other. Ini sumber
+    salah paham yang paling sering muncul.
+
+    chmod 64 a.txt
+         6 -> owner : 4 (baca) + 2 (tulis) = rw-
+         4 -> other : 4 (baca)             = r--
+
+    Artinya: pemilik boleh baca+tulis; user lain hanya boleh baca.
+    64 adalah mode default berkas baru hasil 'touch' (fs.c:154-161).
+
+    Contoh nyata: secret.txt milik root mode 60, jadi guest tidak bisa
+    apa-apa. root menjalankan "chmod 64 secret.txt" -> guest sekarang
+    bisa 'cat', tetapi tetap tidak bisa 'write'/'append'/'rm'
+    (other hanya 4 = baca).
+
+    Ini BUKAN octal Unix 644/755. Hanya 2 digit, tanpa group, tanpa
+    direktori, tanpa setuid/sticky.
+
+  11.2  ARTI TIAP BIT
+
+    bit 4 = READ    (r) -> dicek oleh 'cat'
+    bit 2 = WRITE   (w) -> dicek oleh 'write', 'append', dan 'rm'
+    bit 1 = EXECUTE (x) -> DITERIMA tapi TIDAK PERNAH dicek di mana pun
+                          dan TIDAK ditampilkan 'ls' (lihat 11.9)
+
+    Tidak ada perintah "execute" di QuantumOS, jadi bit 1 murni
+    kosmetik/edukasi. 5 (4+1) berperilaku sama dengan 4.
+
+  11.3  TABEL DIGIT 0-7
+
+    digit  bit   hak         tampil ls   efek
+    -----  ----  ----------  ----------  ------------------------------
+      0     -    none        "--"        tidak bisa baca/tulis (root tetap)
+      1     x    execute     "--"        TIDAK ADA efek
+      2     w    tulis       "-w"        write/append/rm boleh, cat ditolak
+      3     wx   tulis+x     "-w"        sama dengan 2
+      4     r    baca        "r-"        cat boleh, write/rm ditolak
+      5     rx   baca+x      "r-"        sama dengan 4
+      6     rw   baca+tulis  "rw"        semua operasi berkas
+      7     rwx  semua       "rw"        sama dengan 6
+
+    'ls' hanya mencetak r dan w (fs.c:235-240), jadi bit 1 tidak
+    kelihatan: mode 70 dan 71 sama-sama tampil "rw".
+
+  11.4  KOMBINASI UMUM (digit pertama owner, kedua other)
+
+    00  owner tidak bisa apa-apa, other tidak bisa apa-apa -> hanya root
+    04  owner tidak bisa, other boleh baca
+    40  owner boleh baca, other tidak bisa
+    44  baca-saja untuk owner dan other (read-only)
+    60  owner baca+tulis, other tidak bisa (privat)
+    64  owner baca+tulis, other baca (default; publik boleh lihat)
+    66  owner dan other baca+tulis (siapa pun bisa ubah/hapus)
+    70  owner baca+tulis, other tidak bisa (efeknya sama dengan 60)
+    74  owner baca+tulis, other baca (efeknya sama dengan 64)
+    77  semua hak (efeknya sama dengan 66)
+    20  owner tulis-saja: 'rm' boleh, 'cat' DITOLAK (buta)
+    24  owner tulis-saja, other baca
+    02  owner 0, other tulis-saja
+    06  owner 0, other baca+tulis -> aneh tapi legal
+
+    Karena cuma ada 2 akun:
+      - berkas milik guest: guest memakai digit O; root bypass.
+      - berkas milik root : guest memakai digit W (other); root bypass.
+    Jadi untuk membuka berkas root ke guest, ubah digit KEDUA (64).
+    Mengubah digit W pada berkas milik guest tidak berpengaruh ke siapa
+    pun (root bypass, dan tidak ada user ketiga).
+
+  11.5  SIAPA YANG BOLEH chmod
+
+    fs_chmod (fs.c:208-218):
+      - hanya OWNER berkas atau ROOT
+      - TIDAK memeriksa bit baca/tulis
+      - root boleh chmod berkas siapa pun
+    Akibatnya:
+      - guest: "chmod 64 secret.txt" -> Error: permission denied
+        (guest bukan owner; secret.txt milik root)
+      - owner tetap bisa chmod berkas mode 0 miliknya kembali ke 64
+      - tidak ada perintah 'chown'; owner tidak bisa diganti
+      - chmod tidak butuh 'cat' atau 'write' berhasil lebih dulu
+
+  11.6  PERINTAH MANA MEMERIKSA APA
+
+    cat <f>            butuh READ  (fs_read, fs.c:187-194)
+    write/append <f>   butuh WRITE (fs_write, fs.c:163-185)
+    rm <f>             butuh WRITE (fs_delete, fs.c:196-206)
+    touch <f>          tidak memeriksa izin (berkas baru)
+    ls                 tidak memeriksa izin (metadata selalu terlihat)
+    chmod <OW> <f>     hanya owner/root (lihat 11.5)
+    execute            tidak ada
+
+    Konsekuensi penting: 'rm' hanya butuh WRITE, bukan READ. Berkas
+    mode 20 (tulis-saja) bisa dihapus tanpa pernah bisa dibaca. Berkas
+    mode 44 (baca-saja) tidak bisa dihapus owner-nya sendiri (harus
+    chmod balik dulu atau pakai root).
+
+  11.7  PESAN ERROR chmod
+
+    chmod 6 a.txt        -> Usage: chmod <OW> <file> ...  (harus 2 digit)
+    chmod 7 a.txt        -> Usage ...                      (harus 2 digit)
+    chmod 644 a.txt      -> Usage ...                      (3 digit ditolak)
+    chmod 64             -> Usage ...                      (nama kurang)
+    chmod 88 a.txt       -> Permission values must be between 0 and 7.
+    chmod 64 hilang.txt  -> Error: file or user not found, or invalid name
+    chmod oleh guest     -> Error: permission denied
+    chmod 64 a.txt x     -> OK (argumen setelah nama diabaikan)
+
+    Tidak ada mode simbolik: 'chmod u+r', 'chmod a-w', 'chmod +x'
+    semuanya dianggap format salah (Usage).
+
+  11.8  SKENARIO UJI LENGKAP (output asli QEMU)
+
+    guest@quantumos:~$ cat secret.txt
+    Error: permission denied
+
+    guest@quantumos:~$ chmod 64 secret.txt
+    Error: permission denied          <- guest bukan owner
+
+    guest@quantumos:~$ su root toor
+    Current user: root
+    root@quantumos:~# chmod 64 secret.txt
+    OK
+
+    root@quantumos:~# su guest
+    Current user: guest
+    guest@quantumos:~$ cat secret.txt
+    Confidential data: only root can read this file.
+
+    guest@quantumos:~$ write secret.txt hacked
+    Error: permission denied          <- other hanya 4 (baca)
+
+    guest@quantumos:~$ ls
+      NAME        OWNER  MODE  SIZE
+      secret.txt  root   rw  r-  49 B
+
+    guest@quantumos:~$ su root toor
+    Current user: root
+    root@quantumos:~# chmod 00 secret.txt
+    root@quantumos:~# su guest
+    guest@quantumos:~$ cat secret.txt
+    Error: permission denied          <- guest terkunci lagi
+    guest@quantumos:~$ ls             <- ls tetap tampil metadata
+      secret.txt  root   --  --  49 B
+
+    Uji tulis-saja (berkas milik guest):
+    guest@quantumos:~$ chmod 20 ok.txt
+    OK
+    guest@quantumos:~$ cat ok.txt
+    Error: permission denied
+    guest@quantumos:~$ rm ok.txt
+    OK                                <- write cukup untuk hapus
+
+    Uji read-only milik sendiri:
+    guest@quantumos:~$ chmod 44 mine.txt
+    OK
+    guest@quantumos:~$ write mine.txt nope
+    Error: permission denied
+    guest@quantumos:~$ cat mine.txt
+    hello
+
+    Undo: 'back' mengembalikan mode lama (fs_chmod memakai undo record).
+    Tapi setiap perintah - termasuk yang GAGAL - tetap mengisi antrean
+    undo. Setelah 'write' gagal di atas, perlu 3x 'back' untuk kembali
+    ke mode 64: 1x membatalkan 'cat', 1x membatalkan 'write' yang gagal,
+    1x baru membatalkan 'chmod 44'.
+
+  11.9  CARA MEMBACA KOLOM MODE DI 'ls'
+
+    fs_list (fs.c:235-240) mencetak 4 karakter: r/w owner, lalu r/w
+    other, contoh "rw  r-" = owner rw, other r-.
+
+    Huruf x TIDAK PERNAH dicetak. Jadi:
+       mode 4 -> "r-"
+       mode 5 -> "r-"    (tampak sama)
+       mode 6 -> "rw"
+       mode 7 -> "rw"    (tampak sama)
+    Kalau butuh tahu bit execute, 'ls' tidak bisa membantu.
+
+  11.10 ATURAN RAMFS YANG TIDAK ADA DI HELP
+
+    - Flat: tidak ada folder, 'cd', 'mkdir', 'pwd', 'cp', 'mv'.
+    - Isi hilang setelah 'reboot'/'halt' (murni RAM).
+    - Maksimal 32 berkas (MAX_FILES, fs.c:7), termasuk readme.txt dan
+      secret.txt. Berkas ke-33 -> "Error: file table is full".
+    - Nama berkas maksimal 23 karakter (NAME_LEN 24 termasuk NUL).
+      24 karakter -> "invalid name".
+    - Nama tidak boleh mengandung spasi, karakter kontrol, '/', '\',
+      atau ':'. Contoh gagal: 'touch a/b', 'touch a:b'.
+    - Nama peka huruf besar/kecil: 'A.txt' != 'a.txt'.
+    - 'touch' pada nama yang sudah ada -> "Error: file already exists"
+      (tidak mengosongkan isi).
+    - Tidak ada cara mengosongkan isi tanpa menghapus: 'write f' tanpa
+      teks -> Usage.
+    - 'write' menimpa, 'append' menambah. Teks setelah nama boleh
+      mengandung spasi ganda; spasi di depan teks dipangkas, spasi di
+      dalam teks dipertahankan:
+          write ok.txt   hello   world   -> isi: "hello   world"
+    - Baris perintah maksimal 127 karakter; hanya 8 kata pertama yang
+      dipecah jadi argumen (teks write/append/echo memakai sisa baris).
+    - Perintah peka huruf besar/kecil: 'LS', 'Cat', 'HALT' -> Unknown.
+    - Tidak ada operator shell: ';', '|', '>', '>>', '&', '*', dan
+      tanda kutip tidak diproses. 'echo a ; echo b' -> "a ; echo b".
+    - 'cat' berkas kosong mencetak satu baris kosong.
+    - Urutan 'ls' = urutan slot internal, bukan alfabet; slot bekas
+      berkas yang dihapus bisa dipakai berkas baru.
+
+  11.11 QUIRK 'su'
+
+    - 'su root' tanpa password SELALU gagal ("wrong password"),
+      termasuk kalau sudah root. Password harus diketik ulang:
+          su root toor
+    - Password persis "toor" (huruf kecil; "TOOR" gagal).
+    - 'su guest' tanpa password dan tidak pernah gagal.
+    - Argumen tambahan diabaikan: 'su guest extra' -> tetap guest.
+    - 'su' tanpa argumen -> "Usage: su <root|guest> [password]".
+    - User tak dikenal -> "su: failed (unknown user)".
+    - Perpindahan user bisa di-undo dengan 'back' (kembali ke user lama).
+
+  11.12 YANG TIDAK ADA (biar tidak bingung)
+
+    Tidak ada: mkdir, cd, pwd, cp, mv, find, grep, history (pakai panah
+    atas/bawah), sudo, chown, passwd, exit/logout, ps aux, kill -9,
+    chmod simbolik, wildcard, pipe, redireksi.
+    Keluar dari shell: 'halt' (matikan VM) atau 'reboot' (restart).
+
+  11.13 BUKTI SOURCE (baris versi ini)
+
+    src/fs.c
+      7        MAX_FILES = 32
+      132-137  allowed(): root bypass + pilih owner/other
+      139-152  aturan nama berkas
+      154-161  fs_create(): mode default owner 6 / other 4
+      163-185  fs_write(): cek P_W
+      187-194  fs_read(): cek P_R
+      196-206  fs_delete(): cek P_W
+      208-218  fs_chmod(): owner/root, nilai 0-7
+    src/kernel.h
+      197-198  P_R = 4, P_W = 2 (tidak ada P_X)
+    src/shell.c
+      830-843  dispatch 'chmod'
+    Catatan: nomor baris bisa bergeser kalau source diubah.
+
+================================================================================
   Selesai. File ini dibuat otomatis dari hasil audit + uji QEMU.
   Bagian 1-8: audit umum, run VNC, convert, perintah resmi & tersembunyi.
   Bagian 9  : bedah khusus kategori 3 (thread & scheduler).
   Bagian 10 : bedah kategori 7 (race condition & semaphore).
+  Bagian 11 : chmod 64, semua digit izin, aturan RAMFS, quirk su.
   Makefile: target 'run' sudah memakai zoom-to-fit; ada target 'run-full'.
+  Target Makefile lain (info/debug/iso/run-iso/clean) ada di bagian 1.5.
   Target 'run-vnc' belum dipasang; snippet-nya ada di bagian 1.3.
 ================================================================================
